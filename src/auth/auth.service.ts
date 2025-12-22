@@ -63,7 +63,7 @@ export class AuthService {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      maxAge: 15 * 60 * 1000, // 15 minutes
       path: '/',
     });
   }
@@ -225,6 +225,7 @@ export class AuthService {
     };
   }
 
+  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
   async googleAuth(googleCode: string, slug?: string, res?: Response) {
     try {
       const { tokens } = await this.googleClient.getToken(googleCode);
@@ -301,14 +302,17 @@ export class AuthService {
         this.setAuthCookie(res, accessToken);
       }
 
+      // ✅ Return token in response body for client-side saving
       return {
-        accessToken,
+        accessToken, // 🔑 Frontend receives this and saves to cookies
         refreshToken,
         user: {
           id: user.id,
           email: user.email,
           name: user.name,
           profilePicture: user.profilePicture,
+          isVerified: user.isVerified,
+          onboardingCompleted: user.onboardingCompleted,
           organizations: allOrganizations,
         },
         organizationSlug: slug || null,
@@ -319,7 +323,7 @@ export class AuthService {
     }
   }
 
-  // ✅ UPDATED: verifyCode returns full organization details
+  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
   async verifyCode(email: string, code: string, slug?: string, res?: Response) {
     const user = await this.findUserForAuth(email, !!slug);
 
@@ -369,8 +373,9 @@ export class AuthService {
       this.setAuthCookie(res, accessToken);
     }
 
+    // ✅ Return token in response body for client-side saving
     return {
-      accessToken,
+      accessToken, // 🔑 Frontend receives this and saves to cookies
       refreshToken,
       user: {
         id: user.id,
@@ -378,6 +383,7 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
+        onboardingCompleted: user.onboardingCompleted,
         organizations: allOrganizations,
       },
       organizationSlug: slug || null,
@@ -432,6 +438,7 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
+        onboardingCompleted: user.onboardingCompleted,
         organizations: allOrganizations,
       },
     };
@@ -442,6 +449,7 @@ export class AuthService {
     return { message: 'Logged out successfully' };
   }
 
+  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
   async refreshToken(refreshToken: string, res?: Response) {
     try {
       const payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken);
@@ -464,7 +472,11 @@ export class AuthService {
         this.setAuthCookie(res, tokens.accessToken);
       }
 
-      return tokens;
+      // ✅ Return token in response body for client-side saving
+      return {
+        accessToken: tokens.accessToken, // 🔑 Frontend receives this and saves to cookies
+        refreshToken: tokens.refreshToken,
+      };
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
