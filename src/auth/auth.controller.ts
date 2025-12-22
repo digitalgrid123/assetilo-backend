@@ -76,7 +76,6 @@ export class AuthController {
   }
 
   // NEW: Logout endpoint
-  @UseGuards(JwtAuthGuard)
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(@Res({ passthrough: true }) res: Response) {

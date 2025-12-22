@@ -9,6 +9,8 @@ import {
   Request,
   ParseIntPipe,
   Query,
+  DefaultValuePipe,
+  Delete,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 
@@ -78,6 +80,73 @@ export class OrganizationController {
       req.user.id,
       organizationId,
       updateOrgDto,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':organizationId/members')
+  async getOrganizationMembers(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+  ) {
+    return this.organizationService.getOrganizationMembers(
+      req.user.id,
+      organizationId,
+      page,
+      limit,
+      status,
+      search,
+      role,
+    );
+  }
+  // Add these new endpoints to OrganizationController
+
+  @UseGuards(JwtAuthGuard)
+  @Put(':organizationId/members/:memberId/reassign-site')
+  async reassignMemberSite(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('memberId', ParseIntPipe) memberId: number,
+    @Body() body: { newSiteId: number },
+  ) {
+    return this.organizationService.reassignMemberToSite(
+      req.user.id,
+      organizationId,
+      memberId,
+      body.newSiteId,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':organizationId/members/:memberId')
+  async removeOrganizationMember(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('memberId', ParseIntPipe) memberId: number,
+  ) {
+    return this.organizationService.removeOrganizationMember(
+      req.user.id,
+      organizationId,
+      memberId,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post(':organizationId/members/:memberId/resend-invite')
+  async resendMemberInvitation(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('memberId', ParseIntPipe) memberId: number,
+  ) {
+    return this.organizationService.resendMemberInvitation(
+      req.user.id,
+      organizationId,
+      memberId,
     );
   }
 }

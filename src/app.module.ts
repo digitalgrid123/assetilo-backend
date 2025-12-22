@@ -10,6 +10,7 @@ import { EmailModule } from './email/email.module';
 import { UploadModule } from './upload/upload.module';
 import { OrganizationModule } from './organization/organization.module';
 import { LocationModule } from './location/location.module';
+import { GlobalAttributesModule } from './global-attributes/global-attributes.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { LocationModule } from './location/location.module';
     UploadModule,
     OrganizationModule,
     LocationModule,
+    GlobalAttributesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
