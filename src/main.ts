@@ -11,6 +11,7 @@ async function bootstrap() {
     origin: [
       process.env.FRONTEND_URL || 'http://localhost:3000',
       'https://assetilo.com',
+      'https://*.assetilo.com', // Allow all subdomains
     ],
     credentials: true, // IMPORTANT: Allow cookies to be sent
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
