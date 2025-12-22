@@ -104,23 +104,6 @@ export class OrganizationController {
       role,
     );
   }
-  // Add these new endpoints to OrganizationController
-
-  @UseGuards(JwtAuthGuard)
-  @Put(':organizationId/members/:memberId/reassign-site')
-  async reassignMemberSite(
-    @Request() req: JwtRequest,
-    @Param('organizationId', ParseIntPipe) organizationId: number,
-    @Param('memberId', ParseIntPipe) memberId: number,
-    @Body() body: { newSiteId: number },
-  ) {
-    return this.organizationService.reassignMemberToSite(
-      req.user.id,
-      organizationId,
-      memberId,
-      body.newSiteId,
-    );
-  }
 
   @UseGuards(JwtAuthGuard)
   @Delete(':organizationId/members/:memberId')
