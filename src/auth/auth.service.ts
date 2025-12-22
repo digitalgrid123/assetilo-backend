@@ -13,6 +13,11 @@ import { OAuth2Client } from 'google-auth-library';
 import { EmailService } from '../email/email.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { OrganizationService } from '../organization/services/organization.service';
+import {
+  SiteMember,
+  InvitationStatus,
+} from '../organization/entities/site-member.entity';
+import { Organization } from '../organization/entities/organization.entity';
 
 // JWT Payload interfaces
 interface JwtPayload {
@@ -37,6 +42,10 @@ export class AuthService {
   constructor(
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(SiteMember)
+    private siteMemberRepository: Repository<SiteMember>,
+    @InjectRepository(Organization)
+    private organizationRepository: Repository<Organization>,
     private jwtService: JwtService,
     private emailService: EmailService,
     private organizationService: OrganizationService,
@@ -51,10 +60,10 @@ export class AuthService {
   // Helper to set HTTP-only cookie
   private setAuthCookie(res: Response, token: string) {
     res.cookie('accessToken', token, {
-      httpOnly: true, // Cannot be accessed by JavaScript
-      secure: process.env.NODE_ENV === 'production', // HTTPS only in production
-      sameSite: 'strict', // CSRF protection
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/',
     });
   }
@@ -62,6 +71,13 @@ export class AuthService {
   // Helper to clear auth cookie
   private clearAuthCookie(res: Response) {
     res.clearCookie('accessToken', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/',
+    });
+
+    res.clearCookie('_onboarding_complete', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
@@ -105,6 +121,46 @@ export class AuthService {
       .getCount();
 
     return count > 0;
+  }
+
+  // ✅ UPDATED: Return full organization details
+  private async getUserOrganizations(userId: number): Promise<Organization[]> {
+    // Get organizations created by user
+    const createdOrgs = await this.userRepository
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.organizations', 'org')
+      .where('user.id = :userId', { userId })
+      .getOne();
+
+    // Get organizations where user is a site member (invited)
+    const siteMembers = await this.siteMemberRepository
+      .createQueryBuilder('member')
+      .leftJoinAndSelect('member.site', 'site')
+      .leftJoinAndSelect('site.organization', 'org')
+      .where('member.userId = :userId', { userId })
+      .andWhere('member.status = :status', { status: InvitationStatus.ACTIVE })
+      .distinct(true)
+      .getMany();
+
+    // Combine and deduplicate organizations
+    const orgMap = new Map<number, Organization>();
+
+    if (createdOrgs?.organizations) {
+      createdOrgs.organizations.forEach((org) => {
+        orgMap.set(org.id, org);
+      });
+    }
+
+    siteMembers.forEach((member) => {
+      if (
+        member.site?.organization &&
+        !orgMap.has(member.site.organization.id)
+      ) {
+        orgMap.set(member.site.organization.id, member.site.organization);
+      }
+    });
+
+    return Array.from(orgMap.values());
   }
 
   private async findUserForAuth(email: string, needsOrganizations = false) {
@@ -195,7 +251,7 @@ export class AuthService {
 
       let user = await this.userRepository.findOne({
         where: [{ email }, { googleId }],
-        relations: slug ? ['organizations'] : [],
+        relations: ['organizations'],
       });
 
       if (!user) {
@@ -205,57 +261,42 @@ export class AuthService {
           name: name || undefined,
           profilePicture: picture || undefined,
           isVerified: true,
+          organizations: [],
         });
       } else {
         user.googleId = googleId;
         user.name = name || user.name;
         user.profilePicture = picture || user.profilePicture;
         user.isVerified = true;
+
+        if (!user.organizations) {
+          user.organizations = [];
+        }
       }
 
       if (slug) {
         const organization =
           await this.organizationService.getOrganizationBySlug(slug);
 
-        if (!user.organizations && user.id) {
-          const reloadedUser = await this.userRepository.findOne({
-            where: { id: user.id },
-            relations: ['organizations'],
-          });
-
-          if (reloadedUser) {
-            user = reloadedUser;
-          }
-        }
-
-        if (!user.organizations) {
-          user.organizations = [];
-        }
-
-        const isAlreadyMember = user.organizations.some(
+        const isAlreadyMember = user.organizations?.some(
           (org) => org.id === organization.id,
         );
 
         if (!isAlreadyMember) {
+          if (!user.organizations) {
+            user.organizations = [];
+          }
           user.organizations.push(organization);
         }
       }
 
       await this.userRepository.save(user);
 
-      const userOrganizations =
-        slug && user.id
-          ? await this.userRepository
-              .createQueryBuilder('user')
-              .leftJoinAndSelect('user.organizations', 'org')
-              .where('user.id = :userId', { userId: user.id })
-              .select(['user.id', 'org.id', 'org.name', 'org.slug'])
-              .getOne()
-          : null;
+      // ✅ Fetch all organizations (created + invited) with full details
+      const allOrganizations = await this.getUserOrganizations(user.id);
 
       const { accessToken, refreshToken } = this.generateTokens(user, slug);
 
-      // Set HTTP-only cookie if response object provided
       if (res) {
         this.setAuthCookie(res, accessToken);
       }
@@ -268,7 +309,7 @@ export class AuthService {
           email: user.email,
           name: user.name,
           profilePicture: user.profilePicture,
-          organizations: userOrganizations?.organizations || [],
+          organizations: allOrganizations,
         },
         organizationSlug: slug || null,
       };
@@ -278,6 +319,7 @@ export class AuthService {
     }
   }
 
+  // ✅ UPDATED: verifyCode returns full organization details
   async verifyCode(email: string, code: string, slug?: string, res?: Response) {
     const user = await this.findUserForAuth(email, !!slug);
 
@@ -318,16 +360,11 @@ export class AuthService {
     user.verificationCodeExpiry = undefined;
     await this.userRepository.save(user);
 
-    const userWithOrgs = await this.userRepository
-      .createQueryBuilder('user')
-      .leftJoinAndSelect('user.organizations', 'org')
-      .where('user.id = :userId', { userId: user.id })
-      .select(['user.id', 'org.id', 'org.name', 'org.slug'])
-      .getOne();
+    // ✅ Fetch all organizations (created + invited) with full details
+    const allOrganizations = await this.getUserOrganizations(user.id);
 
     const { accessToken, refreshToken } = this.generateTokens(user, slug);
 
-    // Set HTTP-only cookie if response object provided
     if (res) {
       this.setAuthCookie(res, accessToken);
     }
@@ -339,7 +376,9 @@ export class AuthService {
         id: user.id,
         email: user.email,
         name: user.name,
-        organizations: userWithOrgs?.organizations || [],
+        profilePicture: user.profilePicture,
+        isVerified: user.isVerified,
+        organizations: allOrganizations,
       },
       organizationSlug: slug || null,
     };
@@ -382,12 +421,8 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
-    const userWithOrgs = await this.userRepository
-      .createQueryBuilder('user')
-      .leftJoinAndSelect('user.organizations', 'org')
-      .where('user.id = :userId', { userId: user.id })
-      .select(['user.id', 'org.id', 'org.name', 'org.slug'])
-      .getOne();
+    // ✅ Fetch all organizations with full details
+    const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
       message: 'User updated successfully',
@@ -397,18 +432,16 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
-        organizations: userWithOrgs?.organizations || [],
+        organizations: allOrganizations,
       },
     };
   }
 
-  // NEW: Logout endpoint
   logout(res: Response) {
     this.clearAuthCookie(res);
     return { message: 'Logged out successfully' };
   }
 
-  // NEW: Refresh token endpoint
   async refreshToken(refreshToken: string, res?: Response) {
     try {
       const payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken);
@@ -447,42 +480,22 @@ export class AuthService {
       throw new UnauthorizedException('User not found');
     }
 
-    // Mark onboarding as complete
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
 
-    // Return updated user
-    const userWithOrgs = await this.userRepository
-      .createQueryBuilder('user')
-      .leftJoinAndSelect('user.organizations', 'org')
-      .where('user.id = :userId', { userId: user.id })
-      .select([
-        'user.id',
-        'user.email',
-        'user.name',
-        'user.profilePicture',
-        'user.isVerified',
-        'user.onboardingCompleted',
-        'org.id',
-        'org.name',
-        'org.slug',
-      ])
-      .getOne();
-
-    if (!userWithOrgs) {
-      throw new UnauthorizedException('User not found after update');
-    }
+    // ✅ Fetch all organizations with full details
+    const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
       message: 'Onboarding completed',
       user: {
-        id: userWithOrgs.id,
-        email: userWithOrgs.email,
-        name: userWithOrgs.name,
-        profilePicture: userWithOrgs.profilePicture,
-        isVerified: userWithOrgs.isVerified,
-        onboardingCompleted: userWithOrgs.onboardingCompleted,
-        organizations: userWithOrgs.organizations || [],
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        profilePicture: user.profilePicture,
+        isVerified: user.isVerified,
+        onboardingCompleted: user.onboardingCompleted,
+        organizations: allOrganizations,
       },
     };
   }

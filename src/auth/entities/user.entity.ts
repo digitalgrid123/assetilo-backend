@@ -49,7 +49,6 @@ export class User {
   })
   organizations?: Organization[];
 
-  // User can be member of multiple sites
   @OneToMany(() => SiteMember, (member) => member.user)
   siteMembers?: SiteMember[];
 

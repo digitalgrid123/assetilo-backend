@@ -56,11 +56,13 @@ export class SiteMember {
   @Column()
   email: string;
 
-  @Column({ unique: true })
-  invitationToken: string;
+  // ✅ FIXED: Make invitationToken nullable and optional
+  @Column({ type: 'varchar', nullable: true, unique: false })
+  invitationToken: string | null;
 
+  // ✅ FIXED: Make invitationTokenExpiry nullable and optional
   @Column({ type: 'timestamp', nullable: true })
-  invitationTokenExpiry?: Date;
+  invitationTokenExpiry: Date | null;
 
   @Column({
     type: 'enum',
@@ -98,18 +100,19 @@ export class SiteMember {
   @UpdateDateColumn()
   updatedAt: Date;
 
-  // Auto-generate invitation token before insert
+  // Auto-generate invitation token before insert (only for PENDING invitations)
   @BeforeInsert()
   generateInvitationToken() {
-    if (!this.invitationToken) {
+    // Only generate token if creating a new pending invitation
+    if (!this.invitationToken && this.status === InvitationStatus.PENDING) {
       this.invitationToken = randomBytes(16).toString('hex');
-    }
 
-    // Set expiry to 7 days from now if not set
-    if (!this.invitationTokenExpiry) {
-      const expiry = new Date();
-      expiry.setDate(expiry.getDate() + 7);
-      this.invitationTokenExpiry = expiry;
+      // Set expiry to 7 days from now if not set
+      if (!this.invitationTokenExpiry) {
+        const expiry = new Date();
+        expiry.setDate(expiry.getDate() + 7);
+        this.invitationTokenExpiry = expiry;
+      }
     }
   }
 }

@@ -22,6 +22,43 @@ import { UpdateMemberStatusDto } from '../dto/update-member-status.dto';
 import { EmailService } from '../../email/email.service';
 import { randomBytes } from 'crypto';
 
+export interface InvitationInfo {
+  id: number;
+  email: string;
+  role: string;
+  status: string;
+  expiresAt: Date | null | undefined;
+  site: {
+    id: number;
+    name: string;
+    systemCode: string;
+    city: string | null;
+    state: string | null;
+    country: string | null;
+    iconColor: string | null;
+    memberCount: number;
+  };
+  organization: {
+    id: number;
+    name: string;
+    slug: string;
+    logo: string | null;
+    createdBy: number;
+  };
+  inviter: {
+    name: string | null | undefined;
+    email: string;
+    profilePicture: string | null | undefined;
+  } | null;
+  invitedFrom: {
+    organizationId: number;
+    organizationName: string;
+    organizationSlug: string;
+    siteId: number;
+    siteName: string;
+  };
+}
+
 @Injectable()
 export class SiteService {
   constructor(
@@ -43,6 +80,33 @@ export class SiteService {
   private isValidEmail(email: string): boolean {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     return emailRegex.test(email);
+  }
+
+  private validateMemberStatus(status?: string): void {
+    if (status) {
+      const validStatuses = ['ACTIVE', 'INACTIVE', 'PENDING', 'REJECTED'];
+      if (!validStatuses.includes(status.toUpperCase())) {
+        throw new BadRequestException(
+          `Invalid status. Valid values are: ${validStatuses.join(', ')}`,
+        );
+      }
+    }
+  }
+
+  private validateMemberRole(role?: string): void {
+    if (role) {
+      const validRoles = [
+        'superadmin',
+        'site_admin',
+        'asset_operator',
+        'general_user',
+      ];
+      if (!validRoles.includes(role.toLowerCase())) {
+        throw new BadRequestException(
+          `Invalid role. Valid values are: ${validRoles.join(', ')}`,
+        );
+      }
+    }
   }
 
   private async generateSystemCode(organizationId: number): Promise<string> {
@@ -69,7 +133,6 @@ export class SiteService {
     while (exists) {
       counter++;
       systemCode = `${initials}-S-${counter}`;
-
       exists = await this.siteRepository.findOne({
         where: { systemCode },
       });
@@ -170,18 +233,17 @@ export class SiteService {
 
     return {
       message: 'Site created successfully',
-      site: {
-        id: savedSite.id,
-        name: savedSite.name,
-        systemCode: savedSite.systemCode,
-        country: savedSite.country,
-        state: savedSite.state,
-        city: savedSite.city,
-      },
+      site: savedSite,
     };
   }
 
-  async getSitesByOrganization(userId: number, organizationId: number) {
+  async getSitesByOrganization(
+    userId: number,
+    organizationId: number,
+    page?: number,
+    limit?: number,
+    search?: string,
+  ) {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
@@ -192,15 +254,50 @@ export class SiteService {
 
     let query = this.siteRepository
       .createQueryBuilder('site')
-      .leftJoinAndSelect('site.members', 'members')
       .where('site.organizationId = :organizationId', { organizationId });
 
     if (org.createdBy !== userId) {
-      query = query.andWhere('members.userId = :userId', { userId });
+      query = query
+        .innerJoin('site.members', 'members')
+        .andWhere('members.userId = :userId', { userId });
+    }
+
+    if (search && search.trim()) {
+      query = query.andWhere(
+        '(LOWER(site.name) LIKE LOWER(:search) OR ' +
+          'LOWER(site.systemCode) LIKE LOWER(:search) OR ' +
+          'LOWER(site.city) LIKE LOWER(:search) OR ' +
+          'LOWER(site.country) LIKE LOWER(:search))',
+        { search: `%${search.trim()}%` },
+      );
+    }
+
+    if (page !== undefined && limit !== undefined) {
+      const validPage = Math.max(1, Math.floor(page));
+      const validLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+      const skip = (validPage - 1) * validLimit;
+
+      const [sites, total] = await query
+        .skip(skip)
+        .take(validLimit)
+        .getManyAndCount();
+
+      const totalPages = Math.ceil(total / validLimit);
+
+      return {
+        sites,
+        pagination: {
+          page: validPage,
+          limit: validLimit,
+          total,
+          totalPages,
+          hasNextPage: validPage < totalPages,
+          hasPrevPage: validPage > 1,
+        },
+      };
     }
 
     const sites = await query.getMany();
-
     return { sites };
   }
 
@@ -379,345 +476,113 @@ export class SiteService {
     };
   }
 
-  async getInvitationByToken(token: string) {
-    const invitation = await this.siteMemberRepository.findOne({
-      where: { invitationToken: token },
-      relations: ['site', 'site.organization', 'inviter'],
-    });
-
-    if (!invitation) {
-      throw new BadRequestException({
-        message: 'Invitation not found or has been deleted',
-        code: 'INVITATION_NOT_FOUND',
-      });
+  async getSiteMembers(
+    userId: number,
+    siteId: number,
+    page: number = 1,
+    limit: number = 10,
+    status?: string,
+    search?: string,
+    role?: string,
+  ) {
+    if (status) {
+      this.validateMemberStatus(status);
+    }
+    if (role) {
+      this.validateMemberRole(role);
     }
 
-    if (
-      invitation.invitationTokenExpiry &&
-      new Date() > invitation.invitationTokenExpiry
-    ) {
-      throw new BadRequestException({
-        message: 'Invitation has expired. Please request a new invitation.',
-        code: 'INVITATION_EXPIRED',
-        expiresAt: invitation.invitationTokenExpiry,
-      });
-    }
-
-    if (invitation.status === InvitationStatus.ACTIVE) {
-      throw new BadRequestException({
-        message: 'Invitation has already been accepted',
-        code: 'INVITATION_ALREADY_ACCEPTED',
-        acceptedAt: invitation.invitationAcceptedAt,
-        dateJoined: invitation.dateJoined,
-      });
-    }
-
-    if (invitation.status === InvitationStatus.REJECTED) {
-      throw new BadRequestException({
-        message:
-          'Invitation has been rejected. Contact the site admin to request a new invitation.',
-        code: 'INVITATION_REJECTED',
-        rejectedAt: invitation.updatedAt,
-      });
-    }
-
-    const activeMembersCount = await this.siteMemberRepository.count({
-      where: {
-        siteId: invitation.site.id,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    return {
-      invitation: {
-        id: invitation.id,
-        email: invitation.email,
-        role: invitation.role,
-        status: invitation.status,
-        expiresAt: invitation.invitationTokenExpiry,
-        site: {
-          id: invitation.site.id,
-          name: invitation.site.name,
-          systemCode: invitation.site.systemCode,
-          city: invitation.site.city,
-          state: invitation.site.state,
-          country: invitation.site.country,
-          activeMembersCount,
-          iconColor: invitation.site.iconColor,
-        },
-        organization: {
-          id: invitation.site.organization.id,
-          name: invitation.site.organization.name,
-          slug: invitation.site.organization.slug,
-        },
-        inviter: invitation.inviter
-          ? {
-              name: invitation.inviter.name,
-              email: invitation.inviter.email,
-            }
-          : null,
-      },
-    };
-  }
-
-  async verifyInvitationForUser(token: string, userId: number) {
-    const invitation = await this.siteMemberRepository.findOne({
-      where: { invitationToken: token },
-      relations: ['site', 'site.organization', 'inviter'],
-    });
-
-    if (!invitation) {
-      throw new BadRequestException({
-        message: 'Invitation not found',
-        code: 'INVITATION_NOT_FOUND',
-      });
-    }
-
-    if (
-      invitation.invitationTokenExpiry &&
-      new Date() > invitation.invitationTokenExpiry
-    ) {
-      throw new BadRequestException({
-        message: 'Invitation has expired',
-        code: 'INVITATION_EXPIRED',
-        expiresAt: invitation.invitationTokenExpiry,
-      });
-    }
-
-    if (invitation.status === InvitationStatus.ACTIVE) {
-      throw new BadRequestException({
-        message: 'Invitation has already been accepted',
-        code: 'INVITATION_ALREADY_ACCEPTED',
-        acceptedAt: invitation.invitationAcceptedAt,
-        dateJoined: invitation.dateJoined,
-      });
-    }
-
-    if (invitation.status === InvitationStatus.REJECTED) {
-      throw new BadRequestException({
-        message:
-          'Invitation has been rejected. Contact the site admin to request a new invitation.',
-        code: 'INVITATION_REJECTED',
-        rejectedAt: invitation.updatedAt,
-      });
-    }
-
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    const emailMatches = user.email === invitation.email;
-
-    if (emailMatches && !invitation.userId) {
-      invitation.userId = userId;
-      await this.siteMemberRepository.save(invitation);
-    }
-
-    // ✅ Count only ACTIVE members in this site
-    const activeMemberCount = await this.siteMemberRepository.count({
-      where: {
-        site: { id: invitation.site.id },
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    return {
-      invitation: {
-        id: invitation.id,
-        email: invitation.email,
-        role: invitation.role,
-        status: invitation.status,
-        site: {
-          id: invitation.site.id,
-          name: invitation.site.name,
-          systemCode: invitation.site.systemCode,
-          iconColor: invitation.site.iconColor,
-          city: invitation.site.city,
-          state: invitation.site.state,
-          country: invitation.site.country,
-          memberCount: activeMemberCount, // 👈 Added ACTIVE member count
-        },
-        organization: {
-          id: invitation.site.organization.id,
-          name: invitation.site.organization.name,
-          slug: invitation.site.organization.slug,
-          logo: invitation.site.organization.logo,
-        },
-        inviter: invitation.inviter
-          ? {
-              name: invitation.inviter.name,
-              email: invitation.inviter.email,
-            }
-          : null,
-      },
-      verification: {
-        userEmail: user.email,
-        emailMatches,
-        canAccept:
-          emailMatches && invitation.status === InvitationStatus.PENDING,
-        userIsLoggedIn: true,
-      },
-      message: emailMatches
-        ? 'Email matches. You can accept this invitation.'
-        : `This invitation is for ${invitation.email}. Please log in with that email.`,
-    };
-  }
-
-  async acceptInvitationByToken(token: string, userId: number) {
-    const invitation = await this.siteMemberRepository.findOne({
-      where: { invitationToken: token },
-      relations: ['site'],
-    });
-
-    if (!invitation) {
-      throw new BadRequestException({
-        message: 'Invitation not found',
-        code: 'INVITATION_NOT_FOUND',
-      });
-    }
-
-    if (
-      invitation.invitationTokenExpiry &&
-      new Date() > invitation.invitationTokenExpiry
-    ) {
-      throw new BadRequestException({
-        message: 'Invitation has expired',
-        code: 'INVITATION_EXPIRED',
-      });
-    }
-
-    if (invitation.status === InvitationStatus.ACTIVE) {
-      throw new BadRequestException({
-        message: 'Invitation has already been accepted',
-        code: 'INVITATION_ALREADY_ACCEPTED',
-        acceptedAt: invitation.invitationAcceptedAt,
-      });
-    }
-
-    if (invitation.status === InvitationStatus.REJECTED) {
-      throw new BadRequestException({
-        message: 'This invitation was rejected',
-        code: 'INVITATION_REJECTED',
-      });
-    }
-
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    if (user.email !== invitation.email) {
-      throw new ForbiddenException({
-        message: `This invitation is for ${invitation.email}`,
-        code: 'EMAIL_MISMATCH',
-        invitationEmail: invitation.email,
-        userEmail: user.email,
-      });
-    }
-
-    invitation.userId = userId;
-    invitation.status = InvitationStatus.ACTIVE;
-    invitation.invitationAcceptedAt = new Date();
-    invitation.dateJoined = new Date();
-
-    await this.siteMemberRepository.save(invitation);
-
-    return {
-      message: 'Invitation accepted successfully',
-      site: {
-        id: invitation.site.id,
-        name: invitation.site.name,
-        systemCode: invitation.site.systemCode,
-      },
-    };
-  }
-
-  async rejectInvitationByToken(token: string, userId: number) {
-    const invitation = await this.siteMemberRepository.findOne({
-      where: { invitationToken: token },
-    });
-
-    if (!invitation) {
-      throw new NotFoundException({
-        message: 'Invitation not found',
-        code: 'INVITATION_NOT_FOUND',
-      });
-    }
-
-    if (
-      invitation.invitationTokenExpiry &&
-      new Date() > invitation.invitationTokenExpiry
-    ) {
-      throw new BadRequestException({
-        message: 'Invitation has expired',
-        code: 'INVITATION_EXPIRED',
-      });
-    }
-
-    if (invitation.status === InvitationStatus.ACTIVE) {
-      throw new BadRequestException({
-        message: 'Invitation has already been accepted',
-        code: 'INVITATION_ALREADY_ACCEPTED',
-      });
-    }
-
-    if (invitation.status === InvitationStatus.REJECTED) {
-      throw new BadRequestException({
-        message: 'Invitation has already been rejected',
-        code: 'INVITATION_ALREADY_REJECTED',
-      });
-    }
-
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    if (user.email !== invitation.email) {
-      throw new ForbiddenException({
-        message: `This invitation is for ${invitation.email}. Please log in with that email.`,
-        code: 'EMAIL_MISMATCH',
-        invitationEmail: invitation.email,
-        userEmail: user.email,
-      });
-    }
-
-    invitation.status = InvitationStatus.REJECTED;
-    await this.siteMemberRepository.save(invitation);
-
-    return { message: 'Invitation rejected successfully' };
-  }
-
-  async getSiteMembers(userId: number, siteId: number) {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
+      relations: ['organization'],
     });
 
     if (!site) {
       throw new NotFoundException('Site not found');
     }
 
-    const canAccess = await this.canManageSite(userId, siteId);
-    if (!canAccess) {
-      throw new ForbiddenException('Access denied');
+    const canManage = await this.canManageSite(userId, siteId);
+    if (!canManage) {
+      throw new ForbiddenException(
+        'Only site/organization admin can view members',
+      );
     }
 
-    const members = await this.siteMemberRepository.find({
-      where: { siteId },
-      relations: ['user'],
-    });
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
 
-    return { members };
+    const offset = (page - 1) * limit;
+
+    const queryBuilder = this.siteMemberRepository
+      .createQueryBuilder('member')
+      .leftJoin('member.user', 'user')
+      .where('member.siteId = :siteId', { siteId });
+
+    if (status) {
+      queryBuilder.andWhere('member.status = :status', {
+        status: status.toUpperCase(),
+      });
+    }
+
+    if (role) {
+      queryBuilder.andWhere('member.role = :role', {
+        role: role.toLowerCase(),
+      });
+    }
+
+    if (search) {
+      queryBuilder.andWhere(
+        '(LOWER(COALESCE(user.name, member.email)) LIKE LOWER(:search) OR LOWER(member.email) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const countQuery = queryBuilder.clone();
+    const countResult = await countQuery
+      .select('COUNT(DISTINCT member.email)', 'count')
+      .getRawOne<{ count: string }>();
+    const total = parseInt(countResult?.count || '0', 10);
+
+    const members = await queryBuilder
+      .leftJoinAndSelect('member.user', 'userData')
+      .orderBy('member.role', 'ASC')
+      .addOrderBy('member.createdAt', 'DESC')
+      .skip(offset)
+      .take(limit)
+      .getMany();
+
+    const formattedMembers = members.map((member) => ({
+      id: member.id,
+      email: member.email,
+      name: member.user?.name || 'Pending',
+      status: member.status,
+      role: member.role,
+      dateJoined: member.dateJoined,
+      createdAt: member.createdAt,
+      profilePicture: member.user?.profilePicture || null,
+      userId: member.userId,
+    }));
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} member(s) in site, showing ${formattedMembers.length}`,
+      site: {
+        id: site.id,
+        name: site.name,
+        systemCode: site.systemCode,
+      },
+      members: formattedMembers,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+    };
   }
 
   async updateMemberRole(
@@ -807,9 +672,10 @@ export class SiteService {
     };
   }
 
-  async removeMember(userId: number, siteId: number, memberId: number) {
+  async removeSiteMember(userId: number, siteId: number, memberId: number) {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
+      relations: ['organization'],
     });
 
     if (!site) {
@@ -835,15 +701,409 @@ export class SiteService {
       throw new ForbiddenException('Cannot remove SUPERADMIN');
     }
 
+    const email = member.email;
     await this.siteMemberRepository.remove(member);
 
-    return { message: 'Member removed successfully' };
+    return {
+      message: `Member ${email} removed from site`,
+    };
+  }
+
+  async resendMemberInvitation(
+    userId: number,
+    siteId: number,
+    memberId: number,
+  ) {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    const canManage = await this.canManageSite(userId, siteId);
+    if (!canManage) {
+      throw new ForbiddenException(
+        'Only site/organization admin can resend invitations',
+      );
+    }
+
+    const member = await this.siteMemberRepository.findOne({
+      where: { id: memberId, siteId },
+      relations: ['site', 'site.organization', 'inviter'],
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    if (member.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException(
+        'Can only resend invitations for pending members',
+      );
+    }
+
+    const invitationToken: string = this.generateInvitationToken();
+    const invitationTokenExpiry: Date = new Date();
+    invitationTokenExpiry.setDate(invitationTokenExpiry.getDate() + 7);
+
+    member.invitationToken = invitationToken;
+    member.invitationTokenExpiry = invitationTokenExpiry;
+    await this.siteMemberRepository.save(member);
+
+    const inviter = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+
+    await this.emailService.sendSiteInvitation(
+      member.email,
+      member.site,
+      member.role,
+      invitationToken,
+      inviter?.name || inviter?.email || 'Admin',
+    );
+
+    return {
+      message: `Invitation resent to ${member.email}`,
+      invitationToken,
+    };
+  }
+
+  async getInvitationByToken(
+    token: string,
+  ): Promise<{ invitation: InvitationInfo }> {
+    const invitation = await this.siteMemberRepository.findOne({
+      where: { invitationToken: token },
+      relations: ['site', 'site.organization', 'inviter'],
+    });
+
+    if (!invitation) {
+      throw new BadRequestException({
+        message: 'Invitation not found or has been deleted',
+        code: 'INVITATION_NOT_FOUND',
+      });
+    }
+
+    if (!invitation.invitationToken) {
+      throw new BadRequestException({
+        message: 'This invitation token is no longer valid',
+        code: 'INVITATION_TOKEN_CLEARED',
+      });
+    }
+
+    if (
+      invitation.invitationTokenExpiry &&
+      new Date() > invitation.invitationTokenExpiry
+    ) {
+      throw new BadRequestException({
+        message: 'Invitation has expired. Please request a new invitation.',
+        code: 'INVITATION_EXPIRED',
+        expiresAt: invitation.invitationTokenExpiry,
+      });
+    }
+
+    const statusStr = String(invitation.status);
+    if (statusStr === String(InvitationStatus.ACTIVE)) {
+      throw new BadRequestException({
+        message: 'Invitation has already been accepted',
+        code: 'INVITATION_ALREADY_ACCEPTED',
+        acceptedAt: invitation.invitationAcceptedAt,
+        dateJoined: invitation.dateJoined,
+      });
+    }
+
+    if (statusStr === String(InvitationStatus.REJECTED)) {
+      throw new BadRequestException({
+        message:
+          'Invitation has been rejected. Contact the site admin to request a new invitation.',
+        code: 'INVITATION_REJECTED',
+        rejectedAt: invitation.updatedAt,
+      });
+    }
+
+    const memberCount = await this.siteMemberRepository.count({
+      where: {
+        siteId: invitation.site.id,
+        status: InvitationStatus.ACTIVE,
+      },
+    });
+
+    return {
+      invitation: {
+        id: invitation.id,
+        email: invitation.email,
+        role: invitation.role,
+        status: invitation.status,
+        expiresAt: invitation.invitationTokenExpiry,
+        site: {
+          id: invitation.site.id,
+          name: invitation.site.name,
+          systemCode: invitation.site.systemCode,
+          city: invitation.site.city || null,
+          state: invitation.site.state || null,
+          country: invitation.site.country || null,
+          iconColor: invitation.site.iconColor || null,
+          memberCount,
+        },
+        organization: {
+          id: invitation.site.organization.id,
+          name: invitation.site.organization.name,
+          slug: invitation.site.organization.slug,
+          logo: invitation.site.organization.logo || null,
+          createdBy: invitation.site.organization.createdBy,
+        },
+        inviter: invitation.inviter
+          ? {
+              name: invitation.inviter.name || null,
+              email: invitation.inviter.email,
+              profilePicture: invitation.inviter.profilePicture || null,
+            }
+          : null,
+        invitedFrom: {
+          organizationId: invitation.site.organization.id,
+          organizationName: invitation.site.organization.name,
+          organizationSlug: invitation.site.organization.slug,
+          siteId: invitation.site.id,
+          siteName: invitation.site.name,
+        },
+      },
+    };
+  }
+
+  async verifyInvitationForUser(token: string, userId: number) {
+    const invitationData = await this.getInvitationByToken(token);
+    const invitation = invitationData.invitation;
+
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const emailMatches = user.email === invitation.email;
+
+    const siteMember = await this.siteMemberRepository.findOne({
+      where: { invitationToken: token },
+    });
+
+    if (emailMatches && siteMember && !siteMember.userId) {
+      siteMember.userId = userId;
+      await this.siteMemberRepository.save(siteMember);
+    }
+
+    return {
+      invitation,
+      verification: {
+        userEmail: user.email,
+        emailMatches,
+        canAccept:
+          emailMatches &&
+          String(invitation.status) === String(InvitationStatus.PENDING),
+        userIsLoggedIn: true,
+      },
+      message: emailMatches
+        ? 'Email matches. You can accept this invitation.'
+        : `This invitation is for ${invitation.email}. Please log in with that email.`,
+    };
+  }
+
+  async acceptInvitationByToken(
+    token: string,
+    userId: number,
+  ): Promise<{
+    message: string;
+    site: {
+      id: number;
+      name: string;
+      systemCode: string;
+    };
+    organization: {
+      id: number;
+      name: string;
+      slug: string;
+    };
+    role: string;
+  }> {
+    const invitation = await this.siteMemberRepository.findOne({
+      where: { invitationToken: token },
+      relations: ['site', 'site.organization'],
+    });
+
+    if (!invitation) {
+      throw new BadRequestException({
+        message: 'Invitation not found',
+        code: 'INVITATION_NOT_FOUND',
+      });
+    }
+
+    if (
+      invitation.invitationTokenExpiry &&
+      new Date() > invitation.invitationTokenExpiry
+    ) {
+      throw new BadRequestException({
+        message: 'Invitation has expired',
+        code: 'INVITATION_EXPIRED',
+      });
+    }
+
+    const statusStr = String(invitation.status);
+    if (statusStr === String(InvitationStatus.ACTIVE)) {
+      throw new BadRequestException({
+        message: 'Invitation has already been accepted',
+        code: 'INVITATION_ALREADY_ACCEPTED',
+        acceptedAt: invitation.invitationAcceptedAt,
+      });
+    }
+
+    if (statusStr === String(InvitationStatus.REJECTED)) {
+      throw new BadRequestException({
+        message: 'This invitation was rejected',
+        code: 'INVITATION_REJECTED',
+      });
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+      relations: ['organizations'],
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (user.email !== invitation.email) {
+      throw new ForbiddenException({
+        message: `This invitation is for ${invitation.email}`,
+        code: 'EMAIL_MISMATCH',
+        invitationEmail: invitation.email,
+        userEmail: user.email,
+      });
+    }
+
+    if (!user.organizations) {
+      user.organizations = [];
+    }
+
+    const alreadyInOrg = user.organizations.some(
+      (org) => org.id === invitation.site.organization.id,
+    );
+
+    if (!alreadyInOrg) {
+      const organization = await this.organizationRepository.findOne({
+        where: { id: invitation.site.organization.id },
+      });
+
+      if (organization) {
+        user.organizations.push(organization);
+        await this.userRepository.save(user);
+      }
+    }
+
+    invitation.userId = userId;
+    invitation.status = InvitationStatus.ACTIVE;
+    invitation.invitationAcceptedAt = new Date();
+    invitation.dateJoined = new Date();
+
+    await this.siteMemberRepository.save(invitation);
+
+    return {
+      message: 'Invitation accepted successfully',
+      site: {
+        id: invitation.site.id,
+        name: invitation.site.name,
+        systemCode: invitation.site.systemCode,
+      },
+      organization: {
+        id: invitation.site.organization.id,
+        name: invitation.site.organization.name,
+        slug: invitation.site.organization.slug,
+      },
+      role: invitation.role,
+    };
+  }
+
+  async rejectInvitationByToken(token: string, userId: number) {
+    const invitation = await this.siteMemberRepository.findOne({
+      where: { invitationToken: token },
+      relations: ['site', 'inviter'],
+    });
+
+    if (!invitation) {
+      throw new NotFoundException({
+        message: 'Invitation not found',
+        code: 'INVITATION_NOT_FOUND',
+      });
+    }
+
+    if (
+      invitation.invitationTokenExpiry &&
+      new Date() > invitation.invitationTokenExpiry
+    ) {
+      throw new BadRequestException({
+        message: 'Invitation has expired',
+        code: 'INVITATION_EXPIRED',
+      });
+    }
+
+    const statusStr = String(invitation.status);
+    if (statusStr === String(InvitationStatus.ACTIVE)) {
+      throw new BadRequestException({
+        message: 'Invitation has already been accepted',
+        code: 'INVITATION_ALREADY_ACCEPTED',
+      });
+    }
+
+    if (statusStr === String(InvitationStatus.REJECTED)) {
+      throw new BadRequestException({
+        message: 'Invitation has already been rejected',
+        code: 'INVITATION_ALREADY_REJECTED',
+      });
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (user.email !== invitation.email) {
+      throw new ForbiddenException({
+        message: `This invitation is for ${invitation.email}. Please log in with that email.`,
+        code: 'EMAIL_MISMATCH',
+        invitationEmail: invitation.email,
+        userEmail: user.email,
+      });
+    }
+
+    invitation.status = InvitationStatus.REJECTED;
+    await this.siteMemberRepository.save(invitation);
+
+    if (invitation.inviter && invitation.inviter.email) {
+      try {
+        await this.emailService.sendInvitationRejectionNotification(
+          invitation.inviter.email,
+          user.email,
+          invitation.site.name,
+          user.name,
+        );
+      } catch (error) {
+        console.error('Failed to send rejection notification:', error);
+      }
+    }
+
+    return { message: 'Invitation rejected successfully' };
   }
 
   async acceptInvitation(userId: number, invitationId: number) {
     const invitation = await this.siteMemberRepository.findOne({
       where: { id: invitationId },
-      relations: ['site'],
+      relations: ['site', 'site.organization'],
     });
 
     if (!invitation) {
@@ -856,10 +1116,30 @@ export class SiteService {
 
     const user = await this.userRepository.findOne({
       where: { id: userId },
+      relations: ['organizations'],
     });
 
     if (!user) {
       throw new NotFoundException('User not found');
+    }
+
+    if (!user.organizations) {
+      user.organizations = [];
+    }
+
+    const alreadyInOrg = user.organizations.some(
+      (org) => org.id === invitation.site.organization.id,
+    );
+
+    if (!alreadyInOrg) {
+      const organization = await this.organizationRepository.findOne({
+        where: { id: invitation.site.organization.id },
+      });
+
+      if (organization) {
+        user.organizations.push(organization);
+        await this.userRepository.save(user);
+      }
     }
 
     invitation.userId = userId;
@@ -872,13 +1152,24 @@ export class SiteService {
 
     return {
       message: 'Invitation accepted successfully',
-      invitation,
+      site: {
+        id: invitation.site.id,
+        name: invitation.site.name,
+        systemCode: invitation.site.systemCode,
+      },
+      organization: {
+        id: invitation.site.organization.id,
+        name: invitation.site.organization.name,
+        slug: invitation.site.organization.slug,
+      },
+      role: invitation.role,
     };
   }
 
   async rejectInvitation(userId: number, invitationId: number) {
     const invitation = await this.siteMemberRepository.findOne({
       where: { id: invitationId },
+      relations: ['site', 'inviter'],
     });
 
     if (!invitation) {
@@ -891,6 +1182,23 @@ export class SiteService {
 
     invitation.status = InvitationStatus.REJECTED;
     await this.siteMemberRepository.save(invitation);
+
+    if (invitation.inviter && invitation.inviter.email) {
+      try {
+        const invitedUser = await this.userRepository.findOne({
+          where: { id: userId },
+        });
+
+        await this.emailService.sendInvitationRejectionNotification(
+          invitation.inviter.email,
+          invitation.email,
+          invitation.site.name,
+          invitedUser?.name,
+        );
+      } catch (error) {
+        console.error('Failed to send rejection notification:', error);
+      }
+    }
 
     return { message: 'Invitation rejected successfully' };
   }

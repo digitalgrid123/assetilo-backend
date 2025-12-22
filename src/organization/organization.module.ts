@@ -5,7 +5,11 @@ import { Site } from './entities/site.entity';
 import { SiteMember } from './entities/site-member.entity';
 
 import { SiteService } from './services/site.service';
-import { SiteController } from './controllers/site.controller';
+import {
+  InvitationController,
+  SiteController,
+} from './controllers/site.controller';
+
 import { User } from '../auth/entities/user.entity';
 import { EmailModule } from '../email/email.module';
 import { OrganizationService } from './services/organization.service';
@@ -17,7 +21,7 @@ import { OrganizationController } from './controllers/organization.controller';
     EmailModule,
   ],
   providers: [OrganizationService, SiteService],
-  controllers: [OrganizationController, SiteController],
+  controllers: [OrganizationController, SiteController, InvitationController],
   exports: [OrganizationService, SiteService],
 })
 export class OrganizationModule {}

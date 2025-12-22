@@ -9,8 +9,26 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Organization } from '../entities/organization.entity';
 import { User } from '../../auth/entities/user.entity';
+import {
+  InvitationStatus,
+  SiteMember,
+  SiteMemberRole,
+} from '../entities/site-member.entity'; // Add this import
 import { CreateOrganizationDto } from '../dto/create-organization.dto';
 import { UpdateOrganizationDto } from '../dto/update-organization.dto';
+import { Site } from '../entities/site.entity';
+import { EmailService } from '../../email/email.service';
+import { randomBytes } from 'crypto';
+
+export interface MemberMap {
+  id: number;
+  email: string;
+  name: string;
+  status: string;
+  role: string;
+  dateJoined: Date | undefined;
+  createdAt: Date | undefined;
+}
 
 @Injectable()
 export class OrganizationService {
@@ -19,9 +37,39 @@ export class OrganizationService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(SiteMember)
+    private siteMemberRepository: Repository<SiteMember>,
+    @InjectRepository(Site) // Add this
+    private siteRepository: Repository<Site>,
+    private emailService: EmailService, // Add this
   ) {}
+  private validateMemberStatus(status?: string): void {
+    if (status) {
+      const validStatuses = ['ACTIVE', 'INACTIVE', 'PENDING', 'REJECTED'];
+      if (!validStatuses.includes(status.toUpperCase())) {
+        throw new BadRequestException(
+          `Invalid status. Valid values are: ${validStatuses.join(', ')}`,
+        );
+      }
+    }
+  }
 
-  // Validate slug format (URL-friendly)
+  private validateMemberRole(role?: string): void {
+    if (role) {
+      const validRoles = [
+        'superadmin',
+        'site_admin',
+        'asset_operator',
+        'general_user',
+      ];
+      if (!validRoles.includes(role.toLowerCase())) {
+        throw new BadRequestException(
+          `Invalid role. Valid values are: ${validRoles.join(', ')}`,
+        );
+      }
+    }
+  }
+
   private validateSlug(slug: string): void {
     const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
     if (!slugRegex.test(slug)) {
@@ -30,7 +78,6 @@ export class OrganizationService {
       );
     }
 
-    // Additional validations
     if (slug.length < 3) {
       throw new BadRequestException('Slug must be at least 3 characters long');
     }
@@ -39,12 +86,10 @@ export class OrganizationService {
       throw new BadRequestException('Slug must not exceed 50 characters');
     }
 
-    // Check if slug starts or ends with hyphen
     if (slug.startsWith('-') || slug.endsWith('-')) {
       throw new BadRequestException('Slug cannot start or end with a hyphen');
     }
 
-    // Reserved slugs that cannot be used
     const reservedSlugs = [
       'admin',
       'api',
@@ -81,21 +126,18 @@ export class OrganizationService {
     }
   }
 
-  // Generate slug from name if not provided
   private generateSlug(name: string): string {
     return name
       .toLowerCase()
-      .replace(/[^\w\s-]/g, '') // Remove special characters
-      .replace(/\s+/g, '-') // Replace spaces with hyphens
-      .replace(/-+/g, '-') // Replace multiple hyphens with single hyphen
+      .replace(/[^\w\s-]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
       .trim();
   }
 
-  // Check if slug is available
   async checkSlugAvailability(slug: string): Promise<boolean> {
     const normalizedSlug = slug.toLowerCase().trim();
 
-    // Validate slug format
     try {
       this.validateSlug(normalizedSlug);
     } catch {
@@ -106,20 +148,17 @@ export class OrganizationService {
       where: { slug: normalizedSlug },
     });
 
-    return !existingOrg; // Returns true if available, false if taken
+    return !existingOrg;
   }
 
-  // Generate unique slug (adds numbers if slug exists)
   private async generateUniqueSlug(baseSlug: string): Promise<string> {
     let slug = baseSlug;
     let counter = 1;
 
-    // Check if base slug is available
     let exists = await this.organizationRepository.findOne({
       where: { slug },
     });
 
-    // If slug exists, append number and increment until unique
     while (exists) {
       slug = `${baseSlug}-${counter}`;
       exists = await this.organizationRepository.findOne({
@@ -141,18 +180,14 @@ export class OrganizationService {
       throw new NotFoundException('User not found');
     }
 
-    // Normalize and validate slug
     let slug = createOrgDto.slug.toLowerCase().trim();
 
-    // If no slug provided or empty, generate from name
     if (!slug) {
       slug = this.generateSlug(createOrgDto.name);
     }
 
-    // Validate slug format
     this.validateSlug(slug);
 
-    // Check if slug already exists
     const existingOrg = await this.organizationRepository.findOne({
       where: { slug },
     });
@@ -163,7 +198,6 @@ export class OrganizationService {
       );
     }
 
-    // Create organization
     const organization = this.organizationRepository.create({
       name: createOrgDto.name,
       slug,
@@ -175,7 +209,7 @@ export class OrganizationService {
       city: createOrgDto.city,
       street: createOrgDto.street,
       postalCode: createOrgDto.postalCode,
-      users: [user], // Add creator as user
+      users: [user],
     });
 
     await this.organizationRepository.save(organization);
@@ -191,7 +225,6 @@ export class OrganizationService {
     };
   }
 
-  // New endpoint: Check if slug is available (for frontend real-time validation)
   async validateSlugAvailability(slug: string): Promise<{
     available: boolean;
     slug: string;
@@ -200,16 +233,21 @@ export class OrganizationService {
   }> {
     const normalizedSlug = slug.toLowerCase().trim();
 
-    // Validate format
     try {
       this.validateSlug(normalizedSlug);
     } catch (error: unknown) {
       const errorMessage =
-        error instanceof Error ? error.message : 'Invalid slug format';
+        error instanceof BadRequestException
+          ? error.getResponse()
+          : 'Invalid slug format';
+
       return {
         available: false,
         slug: normalizedSlug,
-        message: errorMessage,
+        message:
+          typeof errorMessage === 'string'
+            ? errorMessage
+            : 'Invalid slug format',
       };
     }
 
@@ -222,7 +260,6 @@ export class OrganizationService {
         message: `Slug "${normalizedSlug}" is available`,
       };
     } else {
-      // Suggest alternative slugs
       const suggestions: string[] = [];
       for (let i = 1; i <= 3; i++) {
         const suggestion = `${normalizedSlug}-${i}`;
@@ -237,7 +274,7 @@ export class OrganizationService {
         available: false,
         slug: normalizedSlug,
         message: `Slug "${normalizedSlug}" is already taken`,
-        suggestions: suggestions,
+        suggestions,
       };
     }
   }
@@ -283,54 +320,53 @@ export class OrganizationService {
       throw new NotFoundException('Organization not found');
     }
 
-    // Check if user is superadmin (created the organization)
     if (organization.createdBy !== userId) {
       throw new ForbiddenException(
         'Only superadmin can update organization settings',
       );
     }
 
-    // Update fields
-    if (updateOrgDto.name) {
+    // Update fields conditionally
+    if (updateOrgDto.name !== undefined) {
       organization.name = updateOrgDto.name;
     }
-    if (updateOrgDto.logo) {
+    if (updateOrgDto.logo !== undefined) {
       organization.logo = updateOrgDto.logo;
     }
-    if (updateOrgDto.url) {
+    if (updateOrgDto.url !== undefined) {
       organization.url = updateOrgDto.url;
     }
-    if (updateOrgDto.currency) {
+    if (updateOrgDto.currency !== undefined) {
       organization.currency = updateOrgDto.currency;
     }
-    if (updateOrgDto.currencySymbol) {
+    if (updateOrgDto.currencySymbol !== undefined) {
       organization.currencySymbol = updateOrgDto.currencySymbol;
     }
-    if (updateOrgDto.timezone) {
+    if (updateOrgDto.timezone !== undefined) {
       organization.timezone = updateOrgDto.timezone;
     }
-    if (updateOrgDto.timezoneOffset) {
+    if (updateOrgDto.timezoneOffset !== undefined) {
       organization.timezoneOffset = updateOrgDto.timezoneOffset;
     }
-    if (updateOrgDto.dateFormat) {
+    if (updateOrgDto.dateFormat !== undefined) {
       organization.dateFormat = updateOrgDto.dateFormat;
     }
-    if (updateOrgDto.financialYearStart) {
+    if (updateOrgDto.financialYearStart !== undefined) {
       organization.financialYearStart = updateOrgDto.financialYearStart;
     }
-    if (updateOrgDto.country) {
+    if (updateOrgDto.country !== undefined) {
       organization.country = updateOrgDto.country;
     }
-    if (updateOrgDto.state) {
+    if (updateOrgDto.state !== undefined) {
       organization.state = updateOrgDto.state;
     }
-    if (updateOrgDto.city) {
+    if (updateOrgDto.city !== undefined) {
       organization.city = updateOrgDto.city;
     }
-    if (updateOrgDto.street) {
+    if (updateOrgDto.street !== undefined) {
       organization.street = updateOrgDto.street;
     }
-    if (updateOrgDto.postalCode) {
+    if (updateOrgDto.postalCode !== undefined) {
       organization.postalCode = updateOrgDto.postalCode;
     }
 
@@ -353,5 +389,323 @@ export class OrganizationService {
     }
 
     return organization;
+  }
+
+  async getOrganizationMembers(
+    userId: number,
+    organizationId: number,
+    page: number = 1,
+    limit: number = 10,
+    status?: string,
+    search?: string,
+    role?: string,
+  ) {
+    if (status) {
+      this.validateMemberStatus(status);
+    }
+    if (role) {
+      this.validateMemberRole(role);
+    }
+
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+    });
+
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    const isSuperAdmin = organization.createdBy === userId;
+    if (!isSuperAdmin) {
+      throw new ForbiddenException(
+        'Only organization admin can view all members',
+      );
+    }
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const offset = (page - 1) * limit;
+
+    const queryBuilder = this.siteMemberRepository
+      .createQueryBuilder('member')
+      .innerJoin('member.site', 'site')
+      .leftJoin('member.user', 'user')
+      .where('site.organizationId = :organizationId', { organizationId });
+
+    // Apply filters
+    if (status) {
+      queryBuilder.andWhere('member.status = :status', {
+        status: status.toUpperCase(),
+      });
+    }
+
+    if (role) {
+      queryBuilder.andWhere('member.role = :role', {
+        role: role.toLowerCase(),
+      });
+    }
+
+    if (search) {
+      queryBuilder.andWhere(
+        '(LOWER(COALESCE(user.name, member.email)) LIKE LOWER(:search) OR LOWER(member.email) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const countQuery = queryBuilder.clone();
+    const countResult = await countQuery
+      .select('COUNT(DISTINCT member.email)', 'count')
+      .getRawOne<{ count: string }>();
+    const total = parseInt(countResult?.count || '0', 10);
+
+    const subQuery = queryBuilder
+      .clone()
+      .select('member.email', 'email')
+      .addSelect('MAX(member.id)', 'maxId')
+      .groupBy('member.email')
+      .orderBy('MAX(member.createdAt)', 'DESC')
+      .limit(limit)
+      .offset(offset);
+
+    const subQuerySql = subQuery.getQuery();
+    const subQueryParams = subQuery.getParameters();
+
+    const members = await this.siteMemberRepository
+      .createQueryBuilder('member')
+      .innerJoin(`(${subQuerySql})`, 'grouped', 'member.id = grouped.maxId')
+      .setParameters(subQueryParams)
+      .leftJoinAndSelect('member.user', 'user')
+      .leftJoinAndSelect('member.site', 'site')
+      .orderBy(`CASE WHEN member.role = 'superadmin' THEN 0 ELSE 1 END`, 'ASC')
+      .addOrderBy('member.createdAt', 'DESC')
+      .getMany();
+
+    // Format the response
+    const formattedMembers = members.map((member) => ({
+      id: member.id,
+      email: member.email,
+      name: member.user?.name || 'Pending',
+      status: member.status,
+      role: member.role,
+      dateJoined: member.dateJoined,
+      createdAt: member.createdAt,
+      profilePicture: member.user?.profilePicture || null,
+      siteName: member.site?.name || null, // Optional: show which site they're from
+      siteId: member.site?.id || null,
+    }));
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} unique member(s) in organization, showing ${formattedMembers.length}`,
+      organization: {
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+      },
+      members: formattedMembers,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+    };
+  }
+
+  // Add these methods to OrganizationService class
+
+  async reassignMemberToSite(
+    userId: number,
+    organizationId: number,
+    memberId: number,
+    newSiteId: number,
+  ) {
+    // Verify user is superadmin
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+    });
+
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    if (organization.createdBy !== userId) {
+      throw new ForbiddenException(
+        'Only organization superadmin can reassign members',
+      );
+    }
+
+    // Get the member record
+    const member = await this.siteMemberRepository.findOne({
+      where: { id: memberId },
+      relations: ['site'],
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Verify the new site belongs to this organization
+    const newSite = await this.siteRepository.findOne({
+      where: { id: newSiteId, organizationId },
+    });
+
+    if (!newSite) {
+      throw new NotFoundException('Target site not found in this organization');
+    }
+
+    // Check if member already exists in the new site
+    const existingMember = await this.siteMemberRepository.findOne({
+      where: { siteId: newSiteId, email: member.email },
+    });
+
+    if (existingMember) {
+      throw new ConflictException('Member already exists in the target site');
+    }
+
+    // Update the site assignment
+    const oldSiteName = member.site.name;
+    member.siteId = newSiteId;
+    await this.siteMemberRepository.save(member);
+
+    return {
+      message: `Member reassigned from ${oldSiteName} to ${newSite.name}`,
+      member: {
+        id: member.id,
+        email: member.email,
+        role: member.role,
+        status: member.status,
+        siteId: newSiteId,
+        siteName: newSite.name,
+      },
+    };
+  }
+
+  async removeOrganizationMember(
+    userId: number,
+    organizationId: number,
+    memberId: number,
+  ) {
+    // Verify user is superadmin
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+    });
+
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    if (organization.createdBy !== userId) {
+      throw new ForbiddenException(
+        'Only organization superadmin can remove members',
+      );
+    }
+
+    // Get the member record
+    const member = await this.siteMemberRepository.findOne({
+      where: { id: memberId },
+      relations: ['site'],
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Verify the member's site belongs to this organization
+    if (member.site.organizationId !== organizationId) {
+      throw new ForbiddenException(
+        'Member does not belong to this organization',
+      );
+    }
+
+    // Cannot remove superadmin
+    if (member.role === SiteMemberRole.SUPERADMIN) {
+      throw new ForbiddenException('Cannot remove superadmin');
+    }
+
+    const email = member.email;
+    await this.siteMemberRepository.remove(member);
+
+    return {
+      message: `Member ${email} removed from organization`,
+    };
+  }
+
+  async resendMemberInvitation(
+    userId: number,
+    organizationId: number,
+    memberId: number,
+  ) {
+    // Verify user is superadmin
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+    });
+
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    if (organization.createdBy !== userId) {
+      throw new ForbiddenException(
+        'Only organization superadmin can resend invitations',
+      );
+    }
+
+    // Get the member record
+    const member = await this.siteMemberRepository.findOne({
+      where: { id: memberId },
+      relations: ['site', 'site.organization', 'inviter'],
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Verify the member's site belongs to this organization
+    if (member.site.organizationId !== organizationId) {
+      throw new ForbiddenException(
+        'Member does not belong to this organization',
+      );
+    }
+
+    // Only resend for pending invitations
+    if (member.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException(
+        'Can only resend invitations for pending members',
+      );
+    }
+
+    // Generate new token and expiry - with proper typing
+    const invitationToken: string = randomBytes(16).toString('hex');
+    const invitationTokenExpiry: Date = new Date();
+    invitationTokenExpiry.setDate(invitationTokenExpiry.getDate() + 7);
+
+    member.invitationToken = invitationToken;
+    member.invitationTokenExpiry = invitationTokenExpiry;
+    await this.siteMemberRepository.save(member);
+
+    // Get inviter info
+    const inviter = await this.userRepository.findOne({
+      where: { id: userId },
+    });
+
+    // Send email
+    await this.emailService.sendSiteInvitation(
+      member.email,
+      member.site,
+      member.role,
+      invitationToken,
+      inviter?.name || inviter?.email || 'Admin',
+    );
+
+    return {
+      message: `Invitation resent to ${member.email}`,
+      invitationToken,
+    };
   }
 }
