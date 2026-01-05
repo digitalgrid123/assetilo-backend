@@ -113,33 +113,23 @@ export class AuthService {
   }
 
   private clearAuthCookie(res: Response) {
-    res.clearCookie('accessToken', {
+    const isProduction = process.env.NODE_ENV === 'production';
+    const cookieOptions: CookieOptions = {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
       path: '/',
-    });
+    };
 
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
+    if (isProduction) {
+      cookieOptions.domain = '.assetilo.com'; // Match your domain
+    }
 
-    res.clearCookie('_onboarding_complete', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
-
-    res.clearCookie('_welcome_complete', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
+    // Clear all auth cookies
+    res.clearCookie('accessToken', cookieOptions);
+    res.clearCookie('refreshToken', cookieOptions);
+    res.clearCookie('_onboarding_complete', cookieOptions);
+    res.clearCookie('_welcome_complete', cookieOptions);
   }
 
   private generateTokens(user: User, organizationSlug?: string) {
@@ -601,6 +591,7 @@ export class AuthService {
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
 
+    // CRITICAL: Set the cookie from the backend response
     if (res) {
       res.cookie('_onboarding_complete', 'true', {
         httpOnly: true,
