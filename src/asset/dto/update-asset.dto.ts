@@ -18,6 +18,10 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
+  assetTagId?: string; // Added: matches incoming payload
+
+  @IsOptional()
+  @IsString()
   imagePath?: string;
 
   @IsOptional()
@@ -34,7 +38,7 @@ export class UpdateAssetDto {
   @Transform(({ value }) =>
     value !== null && value !== undefined ? Number(value) : undefined,
   )
-  purchaseCost?: number;
+  purchasePrice?: number; // Changed from purchaseCost to match payload
 
   @IsOptional()
   @IsNumber()
@@ -57,12 +61,12 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  serialNumber?: string;
+  serialNo?: string; // Changed from serialNumber to match payload
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  warrantyExpiry?: Date;
+  warrantyExpiryDate?: Date; // Changed from warrantyExpiry to match payload
 
   @IsOptional()
   @IsNumber()
