@@ -22,7 +22,6 @@ import { Organization } from '../organization/entities/organization.entity';
 interface JwtPayload {
   sub: number;
   email: string;
-  organizationSlug?: string | null;
   iat?: number;
   exp?: number;
 }
@@ -68,7 +67,7 @@ export class AuthService {
     // Define base cookie options with proper typing
     const baseCookieOptions: CookieOptions = {
       httpOnly: true,
-      secure: isProduction, // Must be true for HTTPS
+      secure: isProduction,
       sameSite: isProduction ? 'none' : 'lax',
       path: '/',
     };
@@ -77,22 +76,22 @@ export class AuthService {
     const cookieOptions: CookieOptions = isProduction
       ? {
           ...baseCookieOptions,
-          domain: '.assetilo.com', // Leading dot for all subdomains
-          sameSite: 'none', // Required for cross-domain
-          secure: true, // Required for sameSite: 'none'
+          domain: '.assetilo.com',
+          sameSite: 'none',
+          secure: true,
         }
       : baseCookieOptions;
 
     // Access token (15 minutes)
     res.cookie('accessToken', accessToken, {
       ...cookieOptions,
-      maxAge: 15 * 60 * 1000, // 15 minutes
+      maxAge: 15 * 60 * 1000,
     });
 
     // Refresh token (7 days)
     res.cookie('refreshToken', refreshToken, {
       ...cookieOptions,
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
     // Onboarding cookie
@@ -132,11 +131,10 @@ export class AuthService {
     res.clearCookie('_welcome_complete', cookieOptions);
   }
 
-  private generateTokens(user: User, organizationSlug?: string) {
+  private generateTokens(user: User) {
     const accessTokenPayload: JwtPayload = {
       sub: user.id,
       email: user.email,
-      organizationSlug: organizationSlug || null,
     };
 
     const accessToken = this.jwtService.sign(accessTokenPayload, {
@@ -338,7 +336,7 @@ export class AuthService {
 
       const allOrganizations = await this.getUserOrganizations(user.id);
 
-      const { accessToken, refreshToken } = this.generateTokens(user, slug);
+      const { accessToken, refreshToken } = this.generateTokens(user);
 
       if (res) {
         this.setAuthCookie(
@@ -364,7 +362,6 @@ export class AuthService {
           organizations: allOrganizations,
         },
         organizations: allOrganizations,
-        organizationSlug: slug || null,
       };
     } catch (error) {
       console.error('Google auth error:', error);
@@ -414,7 +411,7 @@ export class AuthService {
 
     const allOrganizations = await this.getUserOrganizations(user.id);
 
-    const { accessToken, refreshToken } = this.generateTokens(user, slug);
+    const { accessToken, refreshToken } = this.generateTokens(user);
 
     if (res) {
       this.setAuthCookie(
@@ -440,7 +437,6 @@ export class AuthService {
         organizations: allOrganizations,
       },
       organizations: allOrganizations,
-      organizationSlug: slug || null,
     };
   }
 
