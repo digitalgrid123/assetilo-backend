@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { Response } from 'express';
+import { CookieOptions, Response } from 'express';
 import { User } from './entities/user.entity';
 import { OAuth2Client } from 'google-auth-library';
 import { EmailService } from '../email/email.service';
@@ -63,39 +63,51 @@ export class AuthService {
     onboardingCompleted?: boolean,
     isWelcomeCompleted?: boolean,
   ) {
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    // Define base cookie options with proper typing
+    const baseCookieOptions: CookieOptions = {
+      httpOnly: true,
+      secure: isProduction, // Must be true for HTTPS
+      sameSite: isProduction ? 'none' : 'lax',
+      path: '/',
+    };
+
+    // For production, add domain for cross-subdomain access
+    const cookieOptions: CookieOptions = isProduction
+      ? {
+          ...baseCookieOptions,
+          domain: '.assetilo.com', // Leading dot for all subdomains
+          sameSite: 'none', // Required for cross-domain
+          secure: true, // Required for sameSite: 'none'
+        }
+      : baseCookieOptions;
+
+    // Access token (15 minutes)
     res.cookie('accessToken', accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 15 * 60 * 1000,
-      path: '/',
+      ...cookieOptions,
+      maxAge: 15 * 60 * 1000, // 15 minutes
     });
 
+    // Refresh token (7 days)
     res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: '/',
+      ...cookieOptions,
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
+    // Onboarding cookie
     if (onboardingCompleted !== undefined) {
       res.cookie('_onboarding_complete', String(onboardingCompleted), {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        ...cookieOptions,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/',
       });
     }
 
+    // Welcome cookie
     if (isWelcomeCompleted !== undefined) {
       res.cookie('_welcome_complete', String(isWelcomeCompleted), {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        ...cookieOptions,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/',
       });
     }
   }
