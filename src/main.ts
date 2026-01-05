@@ -14,7 +14,7 @@ async function bootstrap() {
       process.env.NODE_ENV === 'development'
         ? 'http://localhost:3000'
         : undefined,
-    ].filter(Boolean), // Remove undefined values
+    ].filter(Boolean),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
@@ -23,6 +23,7 @@ async function bootstrap() {
       'Accept',
       'X-Requested-With',
       'X-CSRF-Token',
+      'X-Organization-Slug', // ← ADD THIS LINE
     ],
     exposedHeaders: ['Set-Cookie', 'Authorization'],
     maxAge: 3600,
