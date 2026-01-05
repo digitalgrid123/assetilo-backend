@@ -44,7 +44,7 @@ export interface MaintenanceScheduleConfig {
 @Entity('assets')
 @Index(['siteId', 'isActive'])
 @Index(['organizationId', 'isActive'])
-@Index(['assetTagId'], { unique: true })
+@Index(['assetTagId'])
 export class Asset {
   @PrimaryGeneratedColumn()
   id: number;
@@ -53,7 +53,7 @@ export class Asset {
   name: string;
 
   @Column({ type: 'varchar', length: 100 })
-  assetTagId: string;
+  assetTagId?: string | null;
 
   @Column({ type: 'text', nullable: true })
   assetImage: string | null;
