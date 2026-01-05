@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Asset, MaintenanceScheduleFrequency } from './entities/asset.entity';
 import { AssetUpdate } from './entities/asset-update.entity';
 import {
@@ -510,82 +510,130 @@ export class AssetService {
       throw new NotFoundException('Site not found');
     }
 
-    let assetTagId = createAssetDto.assetTagId;
+    // Use transaction to prevent race conditions
+    return await this.assetRepository.manager.transaction(
+      async (transactionalEntityManager) => {
+        let assetTagId = createAssetDto.assetTagId;
 
-    if (!assetTagId) {
-      assetTagId = await this.generateAssetTagId(siteId);
-    } else {
-      const existingAsset = await this.assetRepository.findOne({
+        if (!assetTagId) {
+          // Generate tag ID within transaction
+          assetTagId = await this.generateAssetTagIdInTransaction(
+            siteId,
+            transactionalEntityManager,
+          );
+        } else {
+          // Check for existing asset with provided tag ID
+          const existingAsset = await transactionalEntityManager.findOne(
+            Asset,
+            {
+              where: { assetTagId },
+            },
+          );
+
+          if (existingAsset) {
+            throw new BadRequestException(
+              `Asset with tag ID "${assetTagId}" already exists`,
+            );
+          }
+        }
+
+        const assetData: Partial<Asset> = {
+          name: createAssetDto.name,
+          assetTagId,
+          assetImage: createAssetDto.imagePath || null,
+          description: createAssetDto.description || null,
+          purchaseDate: createAssetDto.purchaseDate || null,
+          purchaseCost: createAssetDto.purchasePrice || null,
+          currentValue: createAssetDto.currentValue || null,
+          purchasedFrom: createAssetDto.purchasedFrom || null,
+          brand: createAssetDto.brand || null,
+          model: createAssetDto.model || null,
+          serialNumber: createAssetDto.serialNo || null,
+          warrantyExpiry: createAssetDto.warrantyExpiryDate || null,
+          locationId: createAssetDto.locationId || null,
+          complianceStatusId: createAssetDto.complianceStatusId || null,
+          healthStatusId: createAssetDto.healthStatusId || null,
+          assetStateId: createAssetDto.assetStateId || null,
+          criticalityId: createAssetDto.criticalityId || null,
+          categoryId: createAssetDto.categoryId || null,
+          departmentId: createAssetDto.departmentId || null,
+          assignedToId: createAssetDto.assignedToId || null,
+          lastMaintenanceDate: createAssetDto.lastMaintenanceDate || null,
+          nextMaintenanceDate: createAssetDto.nextMaintenanceDate || null,
+          maintenanceScheduleFrequency:
+            createAssetDto.maintenanceScheduleConfig?.frequency ||
+            (createAssetDto.maintenanceScheduleFrequency as MaintenanceScheduleFrequency) ||
+            null,
+          maintenanceScheduleConfig:
+            createAssetDto.maintenanceScheduleConfig || null,
+          failureProbability: createAssetDto.failureProbability || null,
+          maintainedById: createAssetDto.maintainedById || null,
+          siteId,
+          organizationId: site.organizationId,
+          createdBy: userId,
+        };
+
+        const asset = transactionalEntityManager.create(Asset, assetData);
+        await transactionalEntityManager.save(asset);
+
+        // Auto-calculate maintenance dates if schedule exists
+        if (asset.maintenanceScheduleConfig) {
+          asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
+          asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
+          asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+          await transactionalEntityManager.save(asset);
+        }
+
+        await this.createAuditLog(
+          asset.id,
+          AuditActionType.ASSET_CREATED,
+          userId,
+          `Asset "${asset.name}" created`,
+        );
+
+        return {
+          message: 'Asset created successfully',
+          asset: await this.getAssetDetails(userId, siteId, asset.id),
+        };
+      },
+    );
+  }
+
+  private async generateAssetTagIdInTransaction(
+    siteId: number,
+    transactionalEntityManager: EntityManager,
+  ): Promise<string> {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    const orgInitials = site.organization.name
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .substring(0, 3)
+      .toUpperCase();
+
+    let counter = 1;
+    let assetTagId = `${orgInitials}-AST-${counter}`;
+
+    const assetRepository = transactionalEntityManager.getRepository(Asset);
+    let exists: Asset | null = await assetRepository.findOne({
+      where: { assetTagId },
+    });
+
+    while (exists) {
+      counter++;
+      assetTagId = `${orgInitials}-AST-${counter}`;
+      exists = await assetRepository.findOne({
         where: { assetTagId },
       });
-
-      if (existingAsset) {
-        throw new BadRequestException(
-          `Asset with tag ID "${assetTagId}" already exists`,
-        );
-      }
     }
 
-    const assetData: Partial<Asset> = {
-      name: createAssetDto.name,
-      assetTagId,
-      assetImage: createAssetDto.imagePath || null,
-      description: createAssetDto.description || null,
-      purchaseDate: createAssetDto.purchaseDate || null,
-      purchaseCost: createAssetDto.purchasePrice || null,
-      currentValue: createAssetDto.currentValue || null,
-      purchasedFrom: createAssetDto.purchasedFrom || null,
-      brand: createAssetDto.brand || null,
-      model: createAssetDto.model || null,
-      serialNumber: createAssetDto.serialNo || null,
-      warrantyExpiry: createAssetDto.warrantyExpiryDate || null,
-      locationId: createAssetDto.locationId || null,
-      complianceStatusId: createAssetDto.complianceStatusId || null,
-      healthStatusId: createAssetDto.healthStatusId || null,
-      assetStateId: createAssetDto.assetStateId || null,
-      criticalityId: createAssetDto.criticalityId || null,
-      categoryId: createAssetDto.categoryId || null,
-      departmentId: createAssetDto.departmentId || null,
-      assignedToId: createAssetDto.assignedToId || null,
-      lastMaintenanceDate: createAssetDto.lastMaintenanceDate || null,
-      nextMaintenanceDate: createAssetDto.nextMaintenanceDate || null,
-      maintenanceScheduleFrequency:
-        createAssetDto.maintenanceScheduleConfig?.frequency ||
-        (createAssetDto.maintenanceScheduleFrequency as MaintenanceScheduleFrequency) ||
-        null,
-      maintenanceScheduleConfig:
-        createAssetDto.maintenanceScheduleConfig || null,
-      failureProbability: createAssetDto.failureProbability || null,
-      maintainedById: createAssetDto.maintainedById || null,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    };
-
-    const asset = this.assetRepository.create(assetData);
-    await this.assetRepository.save(asset);
-
-    // Auto-calculate maintenance dates if schedule exists
-    if (asset.maintenanceScheduleConfig) {
-      asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
-      asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
-      asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
-      await this.assetRepository.save(asset);
-    }
-
-    await this.createAuditLog(
-      asset.id,
-      AuditActionType.ASSET_CREATED,
-      userId,
-      `Asset "${asset.name}" created`,
-    );
-
-    const fullAsset = await this.getAssetDetails(userId, siteId, asset.id);
-
-    return {
-      message: 'Asset created successfully',
-      asset: fullAsset,
-    };
+    return assetTagId;
   }
 
   async getAssets(userId: number, siteId: number, filterDto: AssetFilterDto) {
