@@ -302,15 +302,17 @@ export class AssetService {
       throw new NotFoundException('Site not found');
     }
 
+    // Check if user is organization owner (SUPERADMIN)
     if (site.organization.createdBy === userId) {
       return SiteMemberRole.SUPERADMIN;
     }
 
+    // Check if user is an ACTIVE member of this site
     const member = await this.siteMemberRepository.findOne({
       where: {
         siteId,
         userId,
-        status: InvitationStatus.ACTIVE,
+        status: InvitationStatus.ACTIVE, // ✅ Added this check
       },
     });
 

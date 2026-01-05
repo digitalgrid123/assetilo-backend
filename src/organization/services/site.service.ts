@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Site } from '../entities/site.entity';
 import { Organization } from '../entities/organization.entity';
 import {
@@ -165,27 +165,25 @@ export class SiteService {
   ): Promise<boolean> {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
-      relations: ['organization'],
+      relations: ['organization'], // ← Explicitly load
     });
 
     if (!site) return false;
 
+    // Check if org owner
     if (site.organization.createdBy === userId) return true;
 
+    // Check site membership with explicit status check
     const member = await this.siteMemberRepository.findOne({
       where: {
         siteId,
         userId,
-        role: In([
-          SiteMemberRole.SUPERADMIN,
-          SiteMemberRole.SITE_ADMIN,
-          SiteMemberRole.ASSET_OPERATOR,
-          SiteMemberRole.GENERAL_USER,
-        ]),
+        status: InvitationStatus.ACTIVE, // ← Must be ACTIVE
       },
+      relations: ['site', 'site.organization'],
     });
 
-    return !!member;
+    return !!member && member.role !== SiteMemberRole.GENERAL_USER;
   }
 
   async createSite(
