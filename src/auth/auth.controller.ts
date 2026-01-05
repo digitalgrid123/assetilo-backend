@@ -7,14 +7,16 @@ import {
   Request,
   Query,
   Res,
+  Req,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { EmailAuthDto, VerifyCodeDto } from './dto/auth.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
-import type { Response } from 'express';
+import type { Response, Request as ExpressRequest } from 'express';
 import type { RequestWithUser } from './strategies/jwt.strategy';
 
 @Controller('auth')
@@ -35,8 +37,8 @@ export class AuthController {
   @Post('google')
   async googleAuth(
     @Body('googleCode') googleCode: string,
+    @Res({ passthrough: true }) res: Response,
     @Query('slug') slug?: string,
-    @Res({ passthrough: true }) res?: Response,
   ) {
     return this.authService.googleAuth(googleCode, slug, res);
   }
@@ -44,8 +46,8 @@ export class AuthController {
   @Post('verify')
   async verifyCode(
     @Body() verifyCodeDto: VerifyCodeDto,
+    @Res({ passthrough: true }) res: Response,
     @Query('slug') slug?: string,
-    @Res({ passthrough: true }) res?: Response,
   ) {
     return this.authService.verifyCode(
       verifyCodeDto.email,
@@ -75,27 +77,44 @@ export class AuthController {
     return this.authService.updateUser(req.user.id, updateUserDto);
   }
 
-  // NEW: Logout endpoint
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(@Res({ passthrough: true }) res: Response) {
     return this.authService.logout(res);
   }
 
-  // NEW: Refresh token endpoint
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refreshToken(
-    @Body('refreshToken') refreshToken: string,
-    @Res({ passthrough: true }) res?: Response,
+    @Req() req: ExpressRequest,
+    @Res({ passthrough: true }) res: Response,
   ) {
+    const refreshToken = req.cookies['refreshToken'] as string | undefined;
+
+    if (!refreshToken) {
+      throw new UnauthorizedException('No refresh token provided');
+    }
+
     return this.authService.refreshToken(refreshToken, res);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('complete-welcome')
+  @HttpCode(HttpStatus.OK)
+  async completeWelcome(
+    @Request() req: RequestWithUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.authService.completeWelcome(req.user.id, res);
   }
 
   @UseGuards(JwtAuthGuard)
   @Post('complete-onboarding')
   @HttpCode(HttpStatus.OK)
-  async completeOnboarding(@Request() req: RequestWithUser) {
-    return this.authService.completeOnboarding(req.user.id);
+  async completeOnboarding(
+    @Request() req: RequestWithUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.authService.completeOnboarding(req.user.id, res);
   }
 }

@@ -1525,6 +1525,784 @@
           }
         }
       ]
+    },
+    {
+      "name": "13. Assets - CRUD",
+      "item": [
+        {
+          "name": "13.1 Create Asset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set(\"assetId\", jsonData.asset.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Air Conditioner Unit\",\n  \"assetImage\": \"https://example.com/ac-unit.jpg\",\n  \"description\": \"Main office AC unit\",\n  \"purchaseDate\": \"2024-01-15\",\n  \"purchaseCost\": 5000.00,\n  \"currentValue\": 4500.00,\n  \"purchasedFrom\": \"HVAC Solutions Inc\",\n  \"brand\": \"Daikin\",\n  \"model\": \"FTXS24LVJU\",\n  \"serialNumber\": \"SN123456789\",\n  \"warrantyExpiry\": \"2027-01-15\",\n  \"locationId\": {{locationId}},\n  \"complianceStatusId\": {{complianceStatusId}},\n  \"assetHealthId\": {{assetHealthId}},\n  \"assetStateId\": {{assetStateId}},\n  \"criticalityId\": {{criticalityId}},\n  \"categoryId\": {{categoryId}},\n  \"departmentId\": {{departmentId}},\n  \"assignedToId\": {{assignedToId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets"
+              ]
+            }
+          }
+        },
+        {
+          "name": "13.2 Get All Assets",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets?page=1&limit=10&search=&categoryId=&assetHealthId=&complianceStatusId=&assetStateId=&criticalityId=&departmentId=&locationId=&assignedToId=&maintenanceUpToDate=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                },
+                {
+                  "key": "categoryId",
+                  "value": ""
+                },
+                {
+                  "key": "assetHealthId",
+                  "value": ""
+                },
+                {
+                  "key": "complianceStatusId",
+                  "value": ""
+                },
+                {
+                  "key": "assetStateId",
+                  "value": ""
+                },
+                {
+                  "key": "criticalityId",
+                  "value": ""
+                },
+                {
+                  "key": "departmentId",
+                  "value": ""
+                },
+                {
+                  "key": "locationId",
+                  "value": ""
+                },
+                {
+                  "key": "assignedToId",
+                  "value": ""
+                },
+                {
+                  "key": "maintenanceUpToDate",
+                  "value": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "13.3 Get Asset Details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "13.4 Update Asset",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated AC Unit\",\n  \"description\": \"Main office AC unit - serviced\",\n  \"currentValue\": 4200.00,\n  \"locationId\": {{locationId}},\n  \"assetHealthId\": {{assetHealthId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "13.5 Delete Asset",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "14. Assets - Maintenance",
+      "item": [
+        {
+          "name": "14.1 Update Maintenance Information",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"maintenanceUpToDate\": true,\n  \"lastMaintenanceDate\": \"2024-12-20\",\n  \"nextMaintenanceDate\": \"2025-03-20\",\n  \"maintainedById\": {{maintainedById}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "maintenance"
+              ]
+            }
+          }
+        },
+        {
+          "name": "14.2 Update Maintenance Schedule",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"frequency\": \"QUARTERLY\",\n  \"startDate\": \"2025-01-01\",\n  \"endDate\": null,\n  \"neverEnding\": true,\n  \"excludeWeekends\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/maintenance-schedule",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "maintenance-schedule"
+              ]
+            }
+          }
+        },
+        {
+          "name": "14.3 Update Failure Probability",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"failureProbability\": 25\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/failure-probability",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "failure-probability"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "15. Assets - Quick Updates",
+      "item": [
+        {
+          "name": "15.1 Update Asset Health",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetHealthId\": {{assetHealthId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "health"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15.2 Update Compliance Status",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"complianceStatusId\": {{complianceStatusId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/compliance-status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "compliance-status"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15.3 Update Criticality",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"criticalityId\": {{criticalityId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/criticality",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "criticality"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15.4 Update Asset State",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetStateId\": {{assetStateId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/asset-state",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "asset-state"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15.5 Update Assigned To",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignedToId\": {{assignedToId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/assigned-to",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "assigned-to"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15.6 Update Maintained By",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"maintainedById\": {{maintainedById}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/maintained-by",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "maintained-by"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "16. Assets - Updates (Activity Feed)",
+      "item": [
+        {
+          "name": "16.1 Create Asset Update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set(\"updateId\", jsonData.update.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Routine maintenance completed. Unit operating within expected range. Electrical connections checked.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/updates",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "updates"
+              ]
+            }
+          }
+        },
+        {
+          "name": "16.2 Get Asset Updates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/updates?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "updates"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "16.3 Delete Asset Update",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/updates/{{updateId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "updates",
+                "{{updateId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "17. Assets - Documents",
+      "item": [
+        {
+          "name": "17.1 Add Document/Link",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set(\"documentId\", jsonData.document.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"DOCUMENT\",\n  \"name\": \"Maintenance Manual\",\n  \"url\": \"https://example.com/manuals/ac-unit-manual.pdf\",\n  \"description\": \"Official maintenance manual from manufacturer\",\n  \"mimeType\": \"application/pdf\",\n  \"fileSize\": 2048576\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/documents",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "documents"
+              ]
+            }
+          }
+        },
+        {
+          "name": "17.2 Get Asset Documents",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/documents?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "17.3 Delete Document",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/documents/{{documentId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "documents",
+                "{{documentId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "18. Assets - Audit Logs",
+      "item": [
+        {
+          "name": "18.1 Get Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/{{assetId}}/audit-logs?page=1&limit=10&search=&actionType=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "{{assetId}}",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                },
+                {
+                  "key": "actionType",
+                  "value": ""
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ],
   "auth": {
@@ -1571,28 +2349,12 @@
       "value": "1"
     },
     {
-      "key": "organizationSlug",
-      "value": "my-organization"
-    },
-    {
       "key": "siteId",
       "value": "1"
     },
     {
-      "key": "memberId",
+      "key": "assetId",
       "value": "1"
-    },
-    {
-      "key": "invitationId",
-      "value": "1"
-    },
-    {
-      "key": "userEmail",
-      "value": "user@example.com"
-    },
-    {
-      "key": "verificationCode",
-      "value": ""
     },
     {
       "key": "locationId",
@@ -1620,6 +2382,22 @@
     },
     {
       "key": "departmentId",
+      "value": "1"
+    },
+    {
+      "key": "assignedToId",
+      "value": "1"
+    },
+    {
+      "key": "maintainedById",
+      "value": "1"
+    },
+    {
+      "key": "updateId",
+      "value": "1"
+    },
+    {
+      "key": "documentId",
       "value": "1"
     }
   ]

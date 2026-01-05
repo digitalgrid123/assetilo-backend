@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Site } from '../entities/site.entity';
 import { Organization } from '../entities/organization.entity';
 import {
@@ -20,6 +20,7 @@ import { InviteUsersDto } from '../dto/invite-users.dto';
 import { UpdateMemberRoleDto } from '../dto/update-member-role.dto';
 import { UpdateMemberStatusDto } from '../dto/update-member-status.dto';
 import { EmailService } from '../../email/email.service';
+import { DefaultAttributesSeeder } from '../../global-attributes/services/default-attributes.seeder';
 import { randomBytes } from 'crypto';
 
 export interface InvitationInfo {
@@ -59,6 +60,12 @@ export interface InvitationInfo {
   };
 }
 
+export interface UserRoleData {
+  role: string;
+  isOrganizationOwner: boolean;
+  siteId: number;
+}
+
 @Injectable()
 export class SiteService {
   constructor(
@@ -71,6 +78,7 @@ export class SiteService {
     @InjectRepository(User)
     private userRepository: Repository<User>,
     private emailService: EmailService,
+    private defaultAttributesSeeder: DefaultAttributesSeeder,
   ) {}
 
   private generateInvitationToken(): string {
@@ -168,7 +176,12 @@ export class SiteService {
       where: {
         siteId,
         userId,
-        role: SiteMemberRole.SITE_ADMIN,
+        role: In([
+          SiteMemberRole.SUPERADMIN,
+          SiteMemberRole.SITE_ADMIN,
+          SiteMemberRole.ASSET_OPERATOR,
+          SiteMemberRole.GENERAL_USER,
+        ]),
       },
     });
 
@@ -230,6 +243,25 @@ export class SiteService {
     });
 
     await this.siteMemberRepository.save(siteMember);
+
+    // ====== SEED DEFAULT ATTRIBUTES ======
+    try {
+      await this.defaultAttributesSeeder.seedAllDefaults(
+        savedSite.id,
+        organizationId,
+        userId,
+      );
+      console.log(
+        `[SiteService] Default attributes seeded for site ${savedSite.id}`,
+      );
+    } catch (error) {
+      console.error(
+        `[SiteService] Error seeding default attributes for site ${savedSite.id}:`,
+        error,
+      );
+      // Don't throw - allow site creation to succeed even if seeding fails
+    }
+    // ======================================
 
     return {
       message: 'Site created successfully',
@@ -1214,5 +1246,33 @@ export class SiteService {
       .getMany();
 
     return { sites };
+  }
+
+  async getCurrentUserRoleInSite(
+    userId: number,
+    siteId: number,
+  ): Promise<UserRoleData | null> {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization', 'members'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    // Check if user is in this site (any status) OR is org owner
+    const member = site.members?.find((m) => m.userId === userId);
+    const isOrgOwner = site.organization?.createdBy === userId;
+
+    if (!member && !isOrgOwner) {
+      throw new ForbiddenException('User is not a member of this site');
+    }
+
+    return {
+      siteId,
+      role: member?.role || 'organization_owner',
+      isOrganizationOwner: isOrgOwner,
+    };
   }
 }

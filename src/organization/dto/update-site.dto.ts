@@ -1,4 +1,3 @@
-// src/organization/dto/update-site.dto.ts
 import { IsString, IsOptional } from 'class-validator';
 
 export class UpdateSiteDto {

@@ -19,19 +19,19 @@ import {
   PaginatedResponse,
 } from './global-attributes.service';
 import {
-  CreateAssetHealthDto,
   CreateAssetStateDto,
   CreateCategoryDto,
   CreateComplianceStatusDto,
   CreateCriticalityDto,
   CreateDepartmentDto,
+  CreateHealthStatusDto,
   CreateLocationDto,
-  UpdateAssetHealthDto,
   UpdateAssetStateDto,
   UpdateCategoryDto,
   UpdateComplianceStatusDto,
   UpdateCriticalityDto,
   UpdateDepartmentDto,
+  UpdateHealthStatusDto,
   UpdateLocationDto,
 } from './dto/global-attributes.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -40,7 +40,7 @@ interface JwtRequest extends ExpressRequest {
   user: { id: number };
 }
 
-@Controller('organizations/:organizationId/sites/:siteId/attributes')
+@Controller('organizations/:organizationId/attributes')
 export class GlobalAttributesController {
   constructor(
     private readonly globalAttributesService: GlobalAttributesService,
@@ -51,18 +51,16 @@ export class GlobalAttributesController {
   @Post('locations')
   async createLocation(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createLocationDto: CreateLocationDto,
   ) {
     return this.globalAttributesService.createLocation(
       req.user.id,
-      siteId,
       createLocationDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('locations')
+  @Get('locations/site/:siteId')
   async getLocations(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -76,7 +74,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('locations/:locationId')
+  @Put('locations/:locationId/site/:siteId')
   async updateLocation(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -92,7 +90,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('locations/:locationId')
+  @Delete('locations/:locationId/site/:siteId')
   async deleteLocation(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -110,18 +108,16 @@ export class GlobalAttributesController {
   @Post('compliance-statuses')
   async createComplianceStatus(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createDto: CreateComplianceStatusDto,
   ) {
     return this.globalAttributesService.createComplianceStatus(
       req.user.id,
-      siteId,
       createDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('compliance-statuses')
+  @Get('compliance-statuses/site/:siteId')
   async getComplianceStatuses(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -136,7 +132,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('compliance-statuses/:statusId')
+  @Put('compliance-statuses/:statusId/site/:siteId')
   async updateComplianceStatus(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -152,7 +148,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('compliance-statuses/:statusId')
+  @Delete('compliance-statuses/:statusId/site/:siteId')
   async deleteComplianceStatus(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -165,62 +161,60 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== ASSET HEALTH ==========
+  // ========== HEALTH STATUS (renamed from Asset Health) ==========
   @UseGuards(JwtAuthGuard)
-  @Post('asset-healths')
-  async createAssetHealth(
+  @Post('health-statuses')
+  async createHealthStatus(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-    @Body() createDto: CreateAssetHealthDto,
+    @Body() createDto: CreateHealthStatusDto,
   ) {
-    return this.globalAttributesService.createAssetHealth(
+    return this.globalAttributesService.createHealthStatus(
       req.user.id,
-      siteId,
       createDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('asset-healths')
-  async getAssetHealths(
+  @Get('health-statuses/site/:siteId')
+  async getHealthStatuses(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
   ): Promise<PaginatedResponse<any>> {
-    return this.globalAttributesService.getAssetHealths(req.user.id, siteId, {
+    return this.globalAttributesService.getHealthStatuses(req.user.id, siteId, {
       page,
       limit,
     });
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('asset-healths/:healthId')
-  async updateAssetHealth(
+  @Put('health-statuses/:statusId/site/:siteId')
+  async updateHealthStatus(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Param('healthId', ParseIntPipe) healthId: number,
-    @Body() updateDto: UpdateAssetHealthDto,
+    @Param('statusId', ParseIntPipe) statusId: number,
+    @Body() updateDto: UpdateHealthStatusDto,
   ) {
-    return this.globalAttributesService.updateAssetHealth(
+    return this.globalAttributesService.updateHealthStatus(
       req.user.id,
       siteId,
-      healthId,
+      statusId,
       updateDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('asset-healths/:healthId')
-  async deleteAssetHealth(
+  @Delete('health-statuses/:statusId/site/:siteId')
+  async deleteHealthStatus(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Param('healthId', ParseIntPipe) healthId: number,
+    @Param('statusId', ParseIntPipe) statusId: number,
   ) {
-    return this.globalAttributesService.deleteAssetHealth(
+    return this.globalAttributesService.deleteHealthStatus(
       req.user.id,
       siteId,
-      healthId,
+      statusId,
     );
   }
 
@@ -229,18 +223,16 @@ export class GlobalAttributesController {
   @Post('asset-states')
   async createAssetState(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createDto: CreateAssetStateDto,
   ) {
     return this.globalAttributesService.createAssetState(
       req.user.id,
-      siteId,
       createDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('asset-states')
+  @Get('asset-states/site/:siteId')
   async getAssetStates(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -254,7 +246,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('asset-states/:stateId')
+  @Put('asset-states/:stateId/site/:siteId')
   async updateAssetState(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -270,7 +262,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('asset-states/:stateId')
+  @Delete('asset-states/:stateId/site/:siteId')
   async deleteAssetState(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -288,18 +280,16 @@ export class GlobalAttributesController {
   @Post('criticalities')
   async createCriticality(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createDto: CreateCriticalityDto,
   ) {
     return this.globalAttributesService.createCriticality(
       req.user.id,
-      siteId,
       createDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('criticalities')
+  @Get('criticalities/site/:siteId')
   async getCriticalities(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -313,7 +303,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('criticalities/:criticalityId')
+  @Put('criticalities/:criticalityId/site/:siteId')
   async updateCriticality(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -329,7 +319,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('criticalities/:criticalityId')
+  @Delete('criticalities/:criticalityId/site/:siteId')
   async deleteCriticality(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -347,18 +337,13 @@ export class GlobalAttributesController {
   @Post('categories')
   async createCategory(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createDto: CreateCategoryDto,
   ) {
-    return this.globalAttributesService.createCategory(
-      req.user.id,
-      siteId,
-      createDto,
-    );
+    return this.globalAttributesService.createCategory(req.user.id, createDto);
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('categories')
+  @Get('categories/site/:siteId')
   async getCategories(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -372,7 +357,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('categories/:categoryId')
+  @Put('categories/:categoryId/site/:siteId')
   async updateCategory(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -388,7 +373,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('categories/:categoryId')
+  @Delete('categories/:categoryId/site/:siteId')
   async deleteCategory(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -406,18 +391,16 @@ export class GlobalAttributesController {
   @Post('departments')
   async createDepartment(
     @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createDto: CreateDepartmentDto,
   ) {
     return this.globalAttributesService.createDepartment(
       req.user.id,
-      siteId,
       createDto,
     );
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('departments')
+  @Get('departments/site/:siteId')
   async getDepartments(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -431,7 +414,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('departments/:departmentId')
+  @Put('departments/:departmentId/site/:siteId')
   async updateDepartment(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -447,7 +430,7 @@ export class GlobalAttributesController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Delete('departments/:departmentId')
+  @Delete('departments/:departmentId/site/:siteId')
   async deleteDepartment(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,

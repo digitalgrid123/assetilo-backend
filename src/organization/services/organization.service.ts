@@ -30,6 +30,26 @@ export interface MemberMap {
   createdAt: Date | undefined;
 }
 
+const DEFAULT_CURRENCY_SYMBOLS: Record<string, string> = {
+  NGN: '₦',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  CNY: '¥',
+  CAD: '$',
+  AUD: '$',
+};
+
+// Default configuration values
+const DEFAULT_CONFIG = {
+  currency: 'USD',
+  currencySymbol: '$',
+  timezone: 'GMT',
+  dateFormat: 'MM/dd/yyyy',
+  financialYearStart: 'January',
+};
+
 @Injectable()
 export class OrganizationService {
   constructor(
@@ -135,6 +155,10 @@ export class OrganizationService {
       .trim();
   }
 
+  private getCurrencySymbol(currency: string): string {
+    return DEFAULT_CURRENCY_SYMBOLS[currency] || '$';
+  }
+
   async checkSlugAvailability(slug: string): Promise<boolean> {
     const normalizedSlug = slug.toLowerCase().trim();
 
@@ -198,6 +222,15 @@ export class OrganizationService {
       );
     }
 
+    // Set default values for configuration fields
+    const currency = createOrgDto.currency || DEFAULT_CONFIG.currency;
+    const currencySymbol =
+      createOrgDto.currencySymbol || this.getCurrencySymbol(currency);
+    const timezone = createOrgDto.timezone || DEFAULT_CONFIG.timezone;
+    const dateFormat = createOrgDto.dateFormat || DEFAULT_CONFIG.dateFormat;
+    const financialYearStart =
+      createOrgDto.financialYearStart || DEFAULT_CONFIG.financialYearStart;
+
     const organization = this.organizationRepository.create({
       name: createOrgDto.name,
       slug,
@@ -209,6 +242,11 @@ export class OrganizationService {
       city: createOrgDto.city,
       street: createOrgDto.street,
       postalCode: createOrgDto.postalCode,
+      currency,
+      currencySymbol,
+      timezone,
+      dateFormat,
+      financialYearStart,
       users: [user],
     });
 
@@ -221,10 +259,13 @@ export class OrganizationService {
         name: organization.name,
         slug: organization.slug,
         createdBy: organization.createdBy,
+        currency,
+        timezone,
+        dateFormat,
+        financialYearStart,
       },
     };
   }
-
   async validateSlugAvailability(slug: string): Promise<{
     available: boolean;
     slug: string;
@@ -482,7 +523,6 @@ export class OrganizationService {
       .addOrderBy('member.createdAt', 'DESC')
       .getMany();
 
-    // Format the response
     const formattedMembers = members.map((member) => ({
       id: member.id,
       email: member.email,
@@ -492,7 +532,7 @@ export class OrganizationService {
       dateJoined: member.dateJoined,
       createdAt: member.createdAt,
       profilePicture: member.user?.profilePicture || null,
-      siteName: member.site?.name || null, // Optional: show which site they're from
+      siteName: member.site?.name || null,
       siteId: member.site?.id || null,
     }));
 

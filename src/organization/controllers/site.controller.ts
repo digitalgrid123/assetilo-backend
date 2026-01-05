@@ -11,9 +11,10 @@ import {
   ParseIntPipe,
   Query,
   DefaultValuePipe,
+  Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { SiteService } from '../services/site.service';
+import { SiteService, UserRoleData } from '../services/site.service';
 import { CreateSiteDto } from '../dto/create-site.dto';
 import { UpdateSiteDto } from '../dto/update-site.dto';
 import { InviteUsersDto } from '../dto/invite-users.dto';
@@ -250,5 +251,24 @@ export class InvitationController {
     @Param('token') token: string,
   ) {
     return this.siteService.rejectInvitationByToken(token, req.user.id);
+  }
+
+  @Get(':siteId/my-role')
+  async getMyRole(
+    @Param('siteId') siteId: number,
+    @Req() request: JwtRequest,
+  ): Promise<{
+    message: string;
+    role: UserRoleData | null;
+  }> {
+    const userId = request.user.id;
+    const role = await this.siteService.getCurrentUserRoleInSite(
+      userId,
+      siteId,
+    );
+    return {
+      message: 'User role retrieved successfully',
+      role,
+    };
   }
 }

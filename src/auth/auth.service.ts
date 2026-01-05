@@ -19,7 +19,6 @@ import {
 } from '../organization/entities/site-member.entity';
 import { Organization } from '../organization/entities/organization.entity';
 
-// JWT Payload interfaces
 interface JwtPayload {
   sub: number;
   email: string;
@@ -57,35 +56,80 @@ export class AuthService {
     );
   }
 
-  // Helper to set HTTP-only cookie
-  private setAuthCookie(res: Response, token: string) {
-    res.cookie('accessToken', token, {
+  private setAuthCookie(
+    res: Response,
+    accessToken: string,
+    refreshToken: string,
+    onboardingCompleted?: boolean,
+    isWelcomeCompleted?: boolean,
+  ) {
+    res.cookie('accessToken', accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 15 * 60 * 1000, // 15 minutes
+      sameSite: 'lax',
+      maxAge: 15 * 60 * 1000,
       path: '/',
     });
+
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/',
+    });
+
+    if (onboardingCompleted !== undefined) {
+      res.cookie('_onboarding_complete', String(onboardingCompleted), {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        path: '/',
+      });
+    }
+
+    if (isWelcomeCompleted !== undefined) {
+      res.cookie('_welcome_complete', String(isWelcomeCompleted), {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        path: '/',
+      });
+    }
   }
 
-  // Helper to clear auth cookie
   private clearAuthCookie(res: Response) {
     res.clearCookie('accessToken', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
+      path: '/',
+    });
+
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
       path: '/',
     });
 
     res.clearCookie('_onboarding_complete', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
+      path: '/',
+    });
+
+    res.clearCookie('_welcome_complete', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
       path: '/',
     });
   }
 
-  // Generate tokens with refresh token
   private generateTokens(user: User, organizationSlug?: string) {
     const accessTokenPayload: JwtPayload = {
       sub: user.id,
@@ -123,16 +167,13 @@ export class AuthService {
     return count > 0;
   }
 
-  // ✅ UPDATED: Return full organization details
   private async getUserOrganizations(userId: number): Promise<Organization[]> {
-    // Get organizations created by user
     const createdOrgs = await this.userRepository
       .createQueryBuilder('user')
       .leftJoinAndSelect('user.organizations', 'org')
       .where('user.id = :userId', { userId })
       .getOne();
 
-    // Get organizations where user is a site member (invited)
     const siteMembers = await this.siteMemberRepository
       .createQueryBuilder('member')
       .leftJoinAndSelect('member.site', 'site')
@@ -142,7 +183,6 @@ export class AuthService {
       .distinct(true)
       .getMany();
 
-    // Combine and deduplicate organizations
     const orgMap = new Map<number, Organization>();
 
     if (createdOrgs?.organizations) {
@@ -225,7 +265,6 @@ export class AuthService {
     };
   }
 
-  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
   async googleAuth(googleCode: string, slug?: string, res?: Response) {
     try {
       const { tokens } = await this.googleClient.getToken(googleCode);
@@ -262,6 +301,8 @@ export class AuthService {
           name: name || undefined,
           profilePicture: picture || undefined,
           isVerified: true,
+          isWelcomeCompleted: false,
+          onboardingCompleted: false,
           organizations: [],
         });
       } else {
@@ -293,18 +334,22 @@ export class AuthService {
 
       await this.userRepository.save(user);
 
-      // ✅ Fetch all organizations (created + invited) with full details
       const allOrganizations = await this.getUserOrganizations(user.id);
 
       const { accessToken, refreshToken } = this.generateTokens(user, slug);
 
       if (res) {
-        this.setAuthCookie(res, accessToken);
+        this.setAuthCookie(
+          res,
+          accessToken,
+          refreshToken,
+          user.onboardingCompleted,
+          user.isWelcomeCompleted,
+        );
       }
 
-      // ✅ Return token in response body for client-side saving
       return {
-        accessToken, // 🔑 Frontend receives this and saves to cookies
+        accessToken,
         refreshToken,
         user: {
           id: user.id,
@@ -312,9 +357,11 @@ export class AuthService {
           name: user.name,
           profilePicture: user.profilePicture,
           isVerified: user.isVerified,
+          isWelcomeCompleted: user.isWelcomeCompleted,
           onboardingCompleted: user.onboardingCompleted,
           organizations: allOrganizations,
         },
+        organizations: allOrganizations,
         organizationSlug: slug || null,
       };
     } catch (error) {
@@ -323,7 +370,6 @@ export class AuthService {
     }
   }
 
-  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
   async verifyCode(email: string, code: string, slug?: string, res?: Response) {
     const user = await this.findUserForAuth(email, !!slug);
 
@@ -364,18 +410,22 @@ export class AuthService {
     user.verificationCodeExpiry = undefined;
     await this.userRepository.save(user);
 
-    // ✅ Fetch all organizations (created + invited) with full details
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     const { accessToken, refreshToken } = this.generateTokens(user, slug);
 
     if (res) {
-      this.setAuthCookie(res, accessToken);
+      this.setAuthCookie(
+        res,
+        accessToken,
+        refreshToken,
+        user.onboardingCompleted,
+        user.isWelcomeCompleted,
+      );
     }
 
-    // ✅ Return token in response body for client-side saving
     return {
-      accessToken, // 🔑 Frontend receives this and saves to cookies
+      accessToken,
       refreshToken,
       user: {
         id: user.id,
@@ -383,9 +433,11 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
+        isWelcomeCompleted: user.isWelcomeCompleted,
         onboardingCompleted: user.onboardingCompleted,
         organizations: allOrganizations,
       },
+      organizations: allOrganizations,
       organizationSlug: slug || null,
     };
   }
@@ -427,7 +479,6 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
-    // ✅ Fetch all organizations with full details
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
@@ -438,6 +489,7 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
+        isWelcomeCompleted: user.isWelcomeCompleted,
         onboardingCompleted: user.onboardingCompleted,
         organizations: allOrganizations,
       },
@@ -449,40 +501,82 @@ export class AuthService {
     return { message: 'Logged out successfully' };
   }
 
-  // ✅ UPDATED: Returns token in body + sets HttpOnly cookie
-  async refreshToken(refreshToken: string, res?: Response) {
+  async refreshToken(refreshToken: string, res: Response) {
+    let payload: RefreshTokenPayload;
+
     try {
-      const payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken);
-
-      if (payload.type !== 'refresh') {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const user = await this.userRepository.findOne({
-        where: { id: payload.sub },
-      });
-
-      if (!user) {
-        throw new UnauthorizedException('User not found');
-      }
-
-      const tokens = this.generateTokens(user);
-
-      if (res) {
-        this.setAuthCookie(res, tokens.accessToken);
-      }
-
-      // ✅ Return token in response body for client-side saving
-      return {
-        accessToken: tokens.accessToken, // 🔑 Frontend receives this and saves to cookies
-        refreshToken: tokens.refreshToken,
-      };
+      payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken);
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
+
+    if (payload.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { id: payload.sub },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const { accessToken, refreshToken: newRefreshToken } =
+      this.generateTokens(user);
+
+    this.setAuthCookie(
+      res,
+      accessToken,
+      newRefreshToken,
+      user.onboardingCompleted,
+      user.isWelcomeCompleted,
+    );
+
+    return { success: true };
   }
 
-  async completeOnboarding(userId: number) {
+  async completeWelcome(userId: number, res?: Response) {
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+      relations: ['organizations'],
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    user.isWelcomeCompleted = true;
+    await this.userRepository.save(user);
+
+    if (res) {
+      res.cookie('_welcome_complete', 'true', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        path: '/',
+      });
+    }
+
+    const allOrganizations = await this.getUserOrganizations(user.id);
+
+    return {
+      message: 'Welcome completed',
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        profilePicture: user.profilePicture,
+        isVerified: user.isVerified,
+        isWelcomeCompleted: user.isWelcomeCompleted,
+        onboardingCompleted: user.onboardingCompleted,
+        organizations: allOrganizations,
+      },
+    };
+  }
+
+  async completeOnboarding(userId: number, res?: Response) {
     const user = await this.userRepository.findOne({
       where: { id: userId },
       relations: ['organizations'],
@@ -495,7 +589,16 @@ export class AuthService {
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
 
-    // ✅ Fetch all organizations with full details
+    if (res) {
+      res.cookie('_onboarding_complete', 'true', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        path: '/',
+      });
+    }
+
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
@@ -506,6 +609,7 @@ export class AuthService {
         name: user.name,
         profilePicture: user.profilePicture,
         isVerified: user.isVerified,
+        isWelcomeCompleted: user.isWelcomeCompleted,
         onboardingCompleted: user.onboardingCompleted,
         organizations: allOrganizations,
       },

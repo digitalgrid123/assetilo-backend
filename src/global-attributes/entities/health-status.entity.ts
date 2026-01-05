@@ -12,11 +12,11 @@ import { User } from '../../auth/entities/user.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
 
-// Asset Health Entity
-@Entity('asset_healths')
+// Health Status Entity (renamed from Asset Health)
+@Entity('health_statuses')
 @Index(['siteId', 'name'], { unique: true })
 @Index(['systemCode'], { unique: true })
-export class AssetHealth {
+export class HealthStatus {
   @PrimaryGeneratedColumn()
   id: number;
 
@@ -37,6 +37,9 @@ export class AssetHealth {
 
   @Column({ type: 'text', nullable: true })
   description: string | null;
+
+  @Column({ default: false })
+  isDefault: boolean;
 
   @ManyToOne(() => Site, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'siteId' })

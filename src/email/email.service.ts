@@ -1,4 +1,3 @@
-// src/email/email.service.ts
 import { Injectable } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
@@ -192,7 +191,7 @@ export class EmailService {
               <table cellpadding="0" cellspacing="0">
                 <tr>
                   <td>
-                    <a href="${invitationUrl}" style="display: inline-block; background-color: #5b6ef5; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-size: 15px; font-weight: 500;">Join your team</a>
+                    <a href="${invitationUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #5b6ef5; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-size: 15px; font-weight: 500;">Join your team</a>
                   </td>
                 </tr>
               </table>
