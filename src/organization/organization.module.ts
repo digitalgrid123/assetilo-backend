@@ -14,11 +14,13 @@ import { User } from '../auth/entities/user.entity';
 import { EmailModule } from '../email/email.module';
 import { OrganizationService } from './services/organization.service';
 import { OrganizationController } from './controllers/organization.controller';
+import { GlobalAttributesModule } from '../global-attributes/global-attributes.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Organization, Site, SiteMember, User]),
     EmailModule,
+    GlobalAttributesModule,
   ],
   providers: [OrganizationService, SiteService],
   controllers: [OrganizationController, SiteController, InvitationController],

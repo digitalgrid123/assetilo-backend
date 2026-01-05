@@ -1,4 +1,3 @@
-// auth/strategies/jwt.strategy.ts
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import {
@@ -29,6 +28,7 @@ export interface RequestWithUser extends Request {
     organizationSlug?: string | null;
   };
 }
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(

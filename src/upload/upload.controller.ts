@@ -103,4 +103,47 @@ export class UploadController {
       mimetype: file.mimetype,
     };
   }
+
+  @Post('asset-image')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: './uploads/assets',
+        filename: (req, file, callback) => {
+          const uniqueName = `asset-${uuidv4()}${extname(file.originalname)}`;
+          callback(null, uniqueName);
+        },
+      }),
+      fileFilter: (req, file, callback) => {
+        if (!file.mimetype.match(/\/(jpg|jpeg|png|gif|webp)$/)) {
+          return callback(
+            new BadRequestException('Only image files are allowed!'),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: 5 * 1024 * 1024, // 5MB limit
+      },
+    }),
+  )
+  uploadAssetImage(
+    @Request() req: JwtRequest,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+
+    return {
+      message: 'Asset image uploaded successfully',
+      filename: file.filename,
+      originalName: file.originalname,
+      path: `/uploads/assets/${file.filename}`,
+      size: file.size,
+      mimetype: file.mimetype,
+    };
+  }
 }

@@ -38,6 +38,9 @@ export class Criticality {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
+  @Column({ default: false })
+  isDefault: boolean;
+
   @ManyToOne(() => Site, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'siteId' })
   site: Site;

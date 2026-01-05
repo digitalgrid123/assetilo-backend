@@ -1,0 +1,1667 @@
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Asset, MaintenanceScheduleFrequency } from './entities/asset.entity';
+import { AssetUpdate } from './entities/asset-update.entity';
+import {
+  AssetAuditLog,
+  AuditActionType,
+} from './entities/asset-audit-log.entity';
+import { AssetDocument } from './entities/asset-document.entity';
+import { Site } from '../organization/entities/site.entity';
+import {
+  SiteMember,
+  SiteMemberRole,
+  InvitationStatus,
+} from '../organization/entities/site-member.entity';
+import { User } from '../auth/entities/user.entity';
+import { CreateAssetDto } from './dto/create-asset.dto';
+import { AssetFilterDto } from './dto/asset-filter.dto';
+import { UpdateAssetDto } from './dto/update-asset.dto';
+import {
+  MaintenanceScheduleDto,
+  UpdateFailureProbabilityDto,
+  UpdateMaintenanceDto,
+} from './dto/maintenance.dto';
+import {
+  CreateAssetDocumentDto,
+  UpdateHealthStatusDto,
+  UpdateAssetStateDto,
+  UpdateAssignedToDto,
+  UpdateComplianceStatusDto,
+  UpdateCriticalityDto,
+  UpdateMaintainedByDto,
+} from './dto/asset-document.dto';
+import { CreateAssetUpdateDto } from './dto/asset-update.dto';
+
+@Injectable()
+export class AssetService {
+  constructor(
+    @InjectRepository(Asset)
+    private assetRepository: Repository<Asset>,
+    @InjectRepository(AssetUpdate)
+    private assetUpdateRepository: Repository<AssetUpdate>,
+    @InjectRepository(AssetAuditLog)
+    private auditLogRepository: Repository<AssetAuditLog>,
+    @InjectRepository(AssetDocument)
+    private assetDocumentRepository: Repository<AssetDocument>,
+    @InjectRepository(Site)
+    private siteRepository: Repository<Site>,
+    @InjectRepository(SiteMember)
+    private siteMemberRepository: Repository<SiteMember>,
+    @InjectRepository(User)
+    private userRepository: Repository<User>,
+  ) {}
+
+  private addDays(date: Date, days: number): Date {
+    const result = new Date(date);
+    result.setDate(result.getDate() + days);
+    return result;
+  }
+
+  private addMonths(date: Date, months: number): Date {
+    const result = new Date(date);
+    result.setMonth(result.getMonth() + months);
+    return result;
+  }
+
+  private addYears(date: Date, years: number): Date {
+    const result = new Date(date);
+    result.setFullYear(result.getFullYear() + years);
+    return result;
+  }
+
+  private getNextCustomDate(
+    startDate: Date,
+    customDays: number[],
+  ): Date | null {
+    if (!customDays || customDays.length === 0) return null;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    for (let i = 0; i < 365; i++) {
+      const date = new Date(startDate);
+      date.setDate(date.getDate() + i);
+      date.setHours(0, 0, 0, 0);
+
+      if (customDays.includes(date.getDay())) {
+        if (date >= today) {
+          return date;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private calculateNextMaintenanceDate(asset: Asset): Date | null {
+    if (
+      !asset.maintenanceScheduleConfig ||
+      !asset.maintenanceScheduleConfig.startDate
+    ) {
+      return null;
+    }
+
+    const config = asset.maintenanceScheduleConfig;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const startDate = new Date(config.startDate);
+    startDate.setHours(0, 0, 0, 0);
+
+    // If start date is in the future, return start date as next maintenance
+    if (startDate > today) {
+      return startDate;
+    }
+
+    // Calculate how many periods have passed since start date
+    let nextDate = new Date(startDate);
+
+    switch (config.frequency) {
+      case MaintenanceScheduleFrequency.DAILY:
+        // Find next day after today
+        while (nextDate <= today) {
+          nextDate = this.addDays(nextDate, 1);
+        }
+        return nextDate;
+
+      case MaintenanceScheduleFrequency.WEEKLY:
+        // Find next week after today
+        while (nextDate <= today) {
+          nextDate = this.addDays(nextDate, 7);
+        }
+        return nextDate;
+
+      case MaintenanceScheduleFrequency.MONTHLY:
+        // Find next month after today
+        while (nextDate <= today) {
+          nextDate = this.addMonths(nextDate, 1);
+        }
+        return nextDate;
+
+      case MaintenanceScheduleFrequency.QUARTERLY:
+        // Find next quarter after today
+        while (nextDate <= today) {
+          nextDate = this.addMonths(nextDate, 3);
+        }
+        return nextDate;
+
+      case MaintenanceScheduleFrequency.YEARLY:
+        // Find next year after today
+        while (nextDate <= today) {
+          nextDate = this.addYears(nextDate, 1);
+        }
+        return nextDate;
+
+      case MaintenanceScheduleFrequency.CUSTOM:
+        if (config.customDays && config.customDays.length > 0) {
+          return this.getNextCustomDate(startDate, config.customDays);
+        }
+        return null;
+
+      default: {
+        const frequency = config.frequency as string;
+        throw new Error(`Unhandled frequency: ${frequency}`);
+      }
+    }
+  }
+
+  private calculateLastMaintenanceDate(asset: Asset): Date | null {
+    if (
+      !asset.maintenanceScheduleConfig ||
+      !asset.maintenanceScheduleConfig.startDate
+    ) {
+      return null;
+    }
+
+    const config = asset.maintenanceScheduleConfig;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const startDate = new Date(config.startDate);
+    startDate.setHours(0, 0, 0, 0);
+
+    // If start date is in the future or today, no maintenance has occurred yet
+    if (startDate >= today) {
+      return null;
+    }
+
+    // Calculate the last occurrence before or on today
+    let lastDate = new Date(startDate);
+
+    switch (config.frequency) {
+      case MaintenanceScheduleFrequency.DAILY:
+        // Find last day on or before today
+        while (this.addDays(lastDate, 1) <= today) {
+          lastDate = this.addDays(lastDate, 1);
+        }
+        return lastDate;
+
+      case MaintenanceScheduleFrequency.WEEKLY:
+        // Find last week on or before today
+        while (this.addDays(lastDate, 7) <= today) {
+          lastDate = this.addDays(lastDate, 7);
+        }
+        return lastDate;
+
+      case MaintenanceScheduleFrequency.MONTHLY:
+        // Find last month on or before today
+        while (this.addMonths(lastDate, 1) <= today) {
+          lastDate = this.addMonths(lastDate, 1);
+        }
+        return lastDate;
+
+      case MaintenanceScheduleFrequency.QUARTERLY:
+        // Find last quarter on or before today
+        while (this.addMonths(lastDate, 3) <= today) {
+          lastDate = this.addMonths(lastDate, 3);
+        }
+        return lastDate;
+
+      case MaintenanceScheduleFrequency.YEARLY:
+        // Find last year on or before today
+        while (this.addYears(lastDate, 1) <= today) {
+          lastDate = this.addYears(lastDate, 1);
+        }
+        return lastDate;
+
+      case MaintenanceScheduleFrequency.CUSTOM:
+        if (config.customDays && config.customDays.length > 0) {
+          return this.getLastCustomDate(startDate, config.customDays);
+        }
+        return null;
+
+      default: {
+        const frequency = config.frequency as string;
+        throw new Error(`Unhandled frequency: ${frequency}`);
+      }
+    }
+  }
+
+  private getLastCustomDate(
+    startDate: Date,
+    customDays: number[],
+  ): Date | null {
+    if (!customDays || customDays.length === 0) return null;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let lastDate: Date | null = null;
+
+    // Check up to 365 days in the past from today
+    for (let i = 0; i <= 365; i++) {
+      const date = new Date(today);
+      date.setDate(date.getDate() - i);
+      date.setHours(0, 0, 0, 0);
+
+      // Only consider dates on or after start date
+      if (date < startDate) {
+        break;
+      }
+
+      if (customDays.includes(date.getDay())) {
+        lastDate = date;
+        break;
+      }
+    }
+
+    return lastDate;
+  }
+
+  private calculateMaintenanceUpToDate(asset: Asset): boolean {
+    if (!asset.nextMaintenanceDate) {
+      return true;
+    }
+
+    const nextMaintenanceDate = new Date(asset.nextMaintenanceDate);
+    const today = new Date();
+
+    today.setHours(0, 0, 0, 0);
+    nextMaintenanceDate.setHours(0, 0, 0, 0);
+
+    return nextMaintenanceDate >= today;
+  }
+
+  private async checkUserRole(
+    userId: number,
+    siteId: number,
+  ): Promise<SiteMemberRole> {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    if (site.organization.createdBy === userId) {
+      return SiteMemberRole.SUPERADMIN;
+    }
+
+    const member = await this.siteMemberRepository.findOne({
+      where: {
+        siteId,
+        userId,
+        status: InvitationStatus.ACTIVE,
+      },
+    });
+
+    if (!member) {
+      throw new ForbiddenException('User is not a member of this site');
+    }
+
+    return member.role;
+  }
+
+  private async canCreate(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
+  }
+
+  private async canUpdate(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
+  }
+
+  private async canDelete(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
+      role,
+    );
+  }
+
+  private async canRead(userId: number, siteId: number): Promise<boolean> {
+    await this.checkUserRole(userId, siteId);
+    return true;
+  }
+
+  private async generateAssetTagId(siteId: number): Promise<string> {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    const orgInitials = site.organization.name
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .substring(0, 3)
+      .toUpperCase();
+
+    let counter = 1;
+    let assetTagId = `${orgInitials}-AST-${counter}`;
+
+    let exists = await this.assetRepository.findOne({
+      where: { assetTagId },
+    });
+
+    while (exists) {
+      counter++;
+      assetTagId = `${orgInitials}-AST-${counter}`;
+      exists = await this.assetRepository.findOne({
+        where: { assetTagId },
+      });
+    }
+
+    return assetTagId;
+  }
+
+  private async createAuditLog(
+    assetId: number,
+    actionType: AuditActionType,
+    userId: number,
+    description: string,
+    oldValue?: string,
+    newValue?: string,
+  ) {
+    const auditLog = this.auditLogRepository.create({
+      assetId,
+      actionType,
+      performedBy: userId,
+      description,
+      oldValue: oldValue || null,
+      newValue: newValue || null,
+    });
+
+    await this.auditLogRepository.save(auditLog);
+  }
+
+  // Helper method to format asset response by removing redundant ID fields
+  private formatAssetResponse(
+    asset: Asset & { maintenanceUpToDate?: boolean },
+  ): Partial<Asset> & { maintenanceUpToDate?: boolean } {
+    const formatted: Record<string, any> = { ...asset };
+
+    // When relation object exists (not null), remove ID field and keep object
+    // When relation object is null, remove the null object and keep ID field
+    if (formatted.location !== null && formatted.location !== undefined) {
+      delete formatted.locationId;
+    } else {
+      delete formatted.location;
+    }
+
+    if (
+      formatted.complianceStatus !== null &&
+      formatted.complianceStatus !== undefined
+    ) {
+      delete formatted.complianceStatusId;
+    } else {
+      delete formatted.complianceStatus;
+    }
+
+    if (
+      formatted.healthStatus !== null &&
+      formatted.healthStatus !== undefined
+    ) {
+      delete formatted.healthStatusId;
+    } else {
+      delete formatted.healthStatus;
+    }
+
+    if (formatted.assetState !== null && formatted.assetState !== undefined) {
+      delete formatted.assetStateId;
+    } else {
+      delete formatted.assetState;
+    }
+
+    if (formatted.criticality !== null && formatted.criticality !== undefined) {
+      delete formatted.criticalityId;
+    } else {
+      delete formatted.criticality;
+    }
+
+    if (formatted.category !== null && formatted.category !== undefined) {
+      delete formatted.categoryId;
+    } else {
+      delete formatted.category;
+    }
+
+    if (formatted.department !== null && formatted.department !== undefined) {
+      delete formatted.departmentId;
+    } else {
+      delete formatted.department;
+    }
+
+    if (formatted.assignedTo !== null && formatted.assignedTo !== undefined) {
+      delete formatted.assignedToId;
+    } else {
+      delete formatted.assignedTo;
+    }
+
+    if (
+      formatted.maintainedBy !== null &&
+      formatted.maintainedBy !== undefined
+    ) {
+      delete formatted.maintainedById;
+    } else {
+      delete formatted.maintainedBy;
+    }
+
+    if (formatted.creator !== null && formatted.creator !== undefined) {
+      delete formatted.createdBy;
+    } else {
+      delete formatted.creator;
+    }
+
+    if (formatted.updater !== null && formatted.updater !== undefined) {
+      delete formatted.updatedBy;
+    } else {
+      delete formatted.updater;
+    }
+
+    // Remove site and organization IDs as they're redundant in the response context
+    delete formatted.siteId;
+    delete formatted.organizationId;
+
+    return formatted as Partial<Asset> & { maintenanceUpToDate?: boolean };
+  }
+
+  async createAsset(
+    userId: number,
+    siteId: number,
+    createAssetDto: CreateAssetDto,
+  ) {
+    await this.canCreate(userId, siteId);
+
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    let assetTagId = createAssetDto.assetTagId;
+
+    if (!assetTagId) {
+      assetTagId = await this.generateAssetTagId(siteId);
+    } else {
+      const existingAsset = await this.assetRepository.findOne({
+        where: { assetTagId },
+      });
+
+      if (existingAsset) {
+        throw new BadRequestException(
+          `Asset with tag ID "${assetTagId}" already exists`,
+        );
+      }
+    }
+
+    const assetData: Partial<Asset> = {
+      name: createAssetDto.name,
+      assetTagId,
+      assetImage: createAssetDto.imagePath || null,
+      description: createAssetDto.description || null,
+      purchaseDate: createAssetDto.purchaseDate || null,
+      purchaseCost: createAssetDto.purchasePrice || null,
+      currentValue: createAssetDto.currentValue || null,
+      purchasedFrom: createAssetDto.purchasedFrom || null,
+      brand: createAssetDto.brand || null,
+      model: createAssetDto.model || null,
+      serialNumber: createAssetDto.serialNo || null,
+      warrantyExpiry: createAssetDto.warrantyExpiryDate || null,
+      locationId: createAssetDto.locationId || null,
+      complianceStatusId: createAssetDto.complianceStatusId || null,
+      healthStatusId: createAssetDto.healthStatusId || null,
+      assetStateId: createAssetDto.assetStateId || null,
+      criticalityId: createAssetDto.criticalityId || null,
+      categoryId: createAssetDto.categoryId || null,
+      departmentId: createAssetDto.departmentId || null,
+      assignedToId: createAssetDto.assignedToId || null,
+      lastMaintenanceDate: createAssetDto.lastMaintenanceDate || null,
+      nextMaintenanceDate: createAssetDto.nextMaintenanceDate || null,
+      maintenanceScheduleFrequency:
+        createAssetDto.maintenanceScheduleConfig?.frequency ||
+        (createAssetDto.maintenanceScheduleFrequency as MaintenanceScheduleFrequency) ||
+        null,
+      maintenanceScheduleConfig:
+        createAssetDto.maintenanceScheduleConfig || null,
+      failureProbability: createAssetDto.failureProbability || null,
+      maintainedById: createAssetDto.maintainedById || null,
+      siteId,
+      organizationId: site.organizationId,
+      createdBy: userId,
+    };
+
+    const asset = this.assetRepository.create(assetData);
+    await this.assetRepository.save(asset);
+
+    // Auto-calculate maintenance dates if schedule exists
+    if (asset.maintenanceScheduleConfig) {
+      asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
+      asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
+      asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+      await this.assetRepository.save(asset);
+    }
+
+    await this.createAuditLog(
+      asset.id,
+      AuditActionType.ASSET_CREATED,
+      userId,
+      `Asset "${asset.name}" created`,
+    );
+
+    const fullAsset = await this.getAssetDetails(userId, siteId, asset.id);
+
+    return {
+      message: 'Asset created successfully',
+      asset: fullAsset,
+    };
+  }
+
+  async getAssets(userId: number, siteId: number, filterDto: AssetFilterDto) {
+    await this.canRead(userId, siteId);
+
+    const page = filterDto.page || 1;
+    const limit = Math.min(filterDto.limit || 10, 100);
+
+    if (page < 1) {
+      throw new BadRequestException('Page must be greater than 0');
+    }
+
+    const skip = (page - 1) * limit;
+
+    let query = this.assetRepository
+      .createQueryBuilder('asset')
+      .leftJoinAndSelect('asset.category', 'category')
+      .leftJoinAndSelect('asset.healthStatus', 'healthStatus')
+      .leftJoinAndSelect('asset.complianceStatus', 'complianceStatus')
+      .leftJoinAndSelect('asset.assetState', 'assetState')
+      .leftJoinAndSelect('asset.department', 'department')
+      .leftJoinAndSelect('asset.location', 'location')
+      .leftJoinAndSelect('asset.assignedTo', 'assignedTo')
+      .leftJoinAndSelect('asset.criticality', 'criticality')
+      .leftJoinAndSelect('asset.maintainedBy', 'maintainedBy')
+      .where('asset.siteId = :siteId', { siteId })
+      .andWhere('asset.isActive = :isActive', { isActive: true });
+
+    if (filterDto.search) {
+      query = query.andWhere(
+        '(LOWER(asset.name) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.assetTagId) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.brand) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.model) LIKE LOWER(:search))',
+        { search: `%${filterDto.search}%` },
+      );
+    }
+
+    if (filterDto.categoryId) {
+      query = query.andWhere('asset.categoryId = :categoryId', {
+        categoryId: filterDto.categoryId,
+      });
+    }
+
+    if (filterDto.healthStatusId) {
+      query = query.andWhere('asset.healthStatusId = :healthStatusId', {
+        healthStatusId: filterDto.healthStatusId,
+      });
+    }
+
+    if (filterDto.complianceStatusId) {
+      query = query.andWhere('asset.complianceStatusId = :complianceStatusId', {
+        complianceStatusId: filterDto.complianceStatusId,
+      });
+    }
+
+    if (filterDto.assetStateId) {
+      query = query.andWhere('asset.assetStateId = :assetStateId', {
+        assetStateId: filterDto.assetStateId,
+      });
+    }
+
+    if (filterDto.criticalityId) {
+      query = query.andWhere('asset.criticalityId = :criticalityId', {
+        criticalityId: filterDto.criticalityId,
+      });
+    }
+
+    if (filterDto.departmentId) {
+      query = query.andWhere('asset.departmentId = :departmentId', {
+        departmentId: filterDto.departmentId,
+      });
+    }
+
+    if (filterDto.locationId) {
+      query = query.andWhere('asset.locationId = :locationId', {
+        locationId: filterDto.locationId,
+      });
+    }
+
+    if (filterDto.assignedToId) {
+      query = query.andWhere('asset.assignedToId = :assignedToId', {
+        assignedToId: filterDto.assignedToId,
+      });
+    }
+
+    if (filterDto.maintainedById) {
+      query = query.andWhere('asset.maintainedById = :maintainedById', {
+        maintainedById: filterDto.maintainedById,
+      });
+    }
+
+    const [assets, total] = await query
+      .orderBy('asset.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const assetsWithMaintenance = assets.map((asset) => ({
+      ...asset,
+      maintenanceUpToDate: this.calculateMaintenanceUpToDate(asset),
+    }));
+
+    let filteredAssets = assetsWithMaintenance;
+    let filteredTotal = total;
+
+    if (filterDto.maintenanceUpToDate !== undefined) {
+      filteredAssets = assetsWithMaintenance.filter(
+        (asset) => asset.maintenanceUpToDate === filterDto.maintenanceUpToDate,
+      );
+      filteredTotal = filteredAssets.length;
+    }
+
+    // Format assets to remove redundant ID fields
+    const formattedAssets = filteredAssets.map((asset) =>
+      this.formatAssetResponse(asset),
+    );
+
+    const totalPages = Math.ceil(filteredTotal / limit);
+
+    return {
+      message: `Found ${total} asset(s)`,
+      assets: formattedAssets,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async getAssetDetails(
+    userId: number,
+    siteId: number,
+    assetId: number,
+  ): Promise<Partial<Asset> & { maintenanceUpToDate?: boolean }> {
+    await this.canRead(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: [
+        'category',
+        'healthStatus',
+        'complianceStatus',
+        'assetState',
+        'department',
+        'location',
+        'criticality',
+        'assignedTo',
+        'maintainedBy',
+        'creator',
+        'updater',
+      ],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const assetWithMaintenance: Asset & { maintenanceUpToDate: boolean } = {
+      ...asset,
+      maintenanceUpToDate: this.calculateMaintenanceUpToDate(asset),
+    };
+
+    return this.formatAssetResponse(assetWithMaintenance);
+  }
+
+  async updateAsset(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    updateAssetDto: UpdateAssetDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValues: string[] = [];
+    const newValues: string[] = [];
+
+    Object.keys(updateAssetDto).forEach((key) => {
+      const value = updateAssetDto[key as keyof UpdateAssetDto];
+
+      // Skip null/undefined values and skip maintenanceScheduleConfig here (handle separately)
+      if (
+        value === undefined ||
+        value === null ||
+        key === 'maintenanceScheduleConfig'
+      ) {
+        return;
+      }
+
+      const assetKey = this.mapDtoKeyToAssetKey(key);
+
+      const oldValue = asset[assetKey as keyof Asset];
+
+      if (JSON.stringify(oldValue) !== JSON.stringify(value)) {
+        const oldValueStr =
+          oldValue !== null && oldValue !== undefined
+            ? typeof oldValue === 'object'
+              ? JSON.stringify(oldValue)
+              : String(oldValue)
+            : 'null';
+        const newValueStr =
+          typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+        oldValues.push(`${key}: ${oldValueStr}`);
+        newValues.push(`${key}: ${newValueStr}`);
+
+        (asset[assetKey as keyof Asset] as any) = value;
+      }
+    });
+
+    // Handle maintenanceScheduleConfig separately
+    if (updateAssetDto.maintenanceScheduleConfig !== undefined) {
+      if (updateAssetDto.maintenanceScheduleConfig === null) {
+        // Explicitly clearing the schedule
+        const oldSchedule = asset.maintenanceScheduleConfig;
+        asset.maintenanceScheduleConfig = null;
+        asset.maintenanceScheduleFrequency = null;
+        asset.lastMaintenanceDate = null;
+        asset.nextMaintenanceDate = null;
+        asset.maintenanceUpToDate = true;
+
+        oldValues.push(
+          `maintenanceScheduleConfig: ${
+            oldSchedule ? JSON.stringify(oldSchedule) : 'null'
+          }`,
+        );
+        newValues.push('maintenanceScheduleConfig: null');
+      } else {
+        // Setting or updating the schedule
+        const oldSchedule = asset.maintenanceScheduleConfig;
+        const newSchedule = {
+          frequency: updateAssetDto.maintenanceScheduleConfig.frequency,
+          customDays: updateAssetDto.maintenanceScheduleConfig.customDays || [],
+          startDate: updateAssetDto.maintenanceScheduleConfig.startDate,
+          endDate: updateAssetDto.maintenanceScheduleConfig.endDate || null,
+          neverEnding: updateAssetDto.maintenanceScheduleConfig.neverEnding,
+          excludeWeekends:
+            updateAssetDto.maintenanceScheduleConfig.excludeWeekends || false,
+        };
+
+        // Only update if actually changed
+        if (JSON.stringify(oldSchedule) !== JSON.stringify(newSchedule)) {
+          asset.maintenanceScheduleConfig = newSchedule;
+          asset.maintenanceScheduleFrequency =
+            updateAssetDto.maintenanceScheduleConfig.frequency;
+
+          // Recalculate dates based on new schedule
+          asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
+          asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
+          asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+
+          oldValues.push(
+            `maintenanceScheduleConfig: ${
+              oldSchedule ? JSON.stringify(oldSchedule) : 'null'
+            }`,
+          );
+          newValues.push(
+            `maintenanceScheduleConfig: ${JSON.stringify(newSchedule)}`,
+          );
+        }
+      }
+    } else {
+      // If maintenanceUpToDate is being updated separately, recalculate status
+      if (asset.nextMaintenanceDate) {
+        asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+      }
+    }
+
+    asset.updatedBy = userId;
+    await this.assetRepository.save(asset);
+
+    if (oldValues.length > 0) {
+      await this.createAuditLog(
+        assetId,
+        AuditActionType.ASSET_UPDATED,
+        userId,
+        'Asset information updated',
+        oldValues.join(', '),
+        newValues.join(', '),
+      );
+    }
+
+    return {
+      message: 'Asset updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  private mapDtoKeyToAssetKey(dtoKey: string): string {
+    const mapping: { [key: string]: string } = {
+      imagePath: 'assetImage',
+      purchaseCost: 'purchaseCost',
+      purchasePrice: 'purchaseCost',
+      serialNo: 'serialNumber',
+      serialNumber: 'serialNumber',
+      warrantyExpiry: 'warrantyExpiry',
+      warrantyExpiryDate: 'warrantyExpiry',
+      maintenanceUpToDate: 'maintenanceUpToDate',
+      lastMaintenanceDate: 'lastMaintenanceDate',
+      nextMaintenanceDate: 'nextMaintenanceDate',
+      maintenanceScheduleFrequency: 'maintenanceScheduleFrequency',
+      maintenanceScheduleConfig: 'maintenanceScheduleConfig',
+      failureProbability: 'failureProbability',
+    };
+
+    return mapping[dtoKey] || dtoKey;
+  }
+
+  async deleteAsset(userId: number, siteId: number, assetId: number) {
+    await this.canDelete(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    asset.isActive = false;
+    asset.updatedBy = userId;
+    await this.assetRepository.save(asset);
+
+    return { message: 'Asset deleted successfully' };
+  }
+
+  async updateMaintenance(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    updateMaintenanceDto: UpdateMaintenanceDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldStatus = asset.maintenanceUpToDate;
+    const oldLastDate = asset.lastMaintenanceDate;
+    const oldNextDate = asset.nextMaintenanceDate;
+    const oldMaintainedBy = asset.maintainedById;
+
+    // Allow manual overrides if provided
+    if (updateMaintenanceDto.lastMaintenanceDate !== undefined) {
+      asset.lastMaintenanceDate = updateMaintenanceDto.lastMaintenanceDate;
+    }
+
+    if (updateMaintenanceDto.nextMaintenanceDate !== undefined) {
+      asset.nextMaintenanceDate = updateMaintenanceDto.nextMaintenanceDate;
+    }
+
+    if (updateMaintenanceDto.maintainedById !== undefined) {
+      asset.maintainedById = updateMaintenanceDto.maintainedById;
+    }
+
+    // Recalculate maintenance status based on next maintenance date
+    if (asset.nextMaintenanceDate) {
+      asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+    }
+
+    asset.updatedBy = userId;
+    await this.assetRepository.save(asset);
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.MAINTENANCE_COMPLETED,
+      userId,
+      'Maintenance information updated',
+      JSON.stringify({
+        upToDate: oldStatus,
+        lastDate: oldLastDate,
+        nextDate: oldNextDate,
+        maintainedBy: oldMaintainedBy,
+      }),
+      JSON.stringify({
+        upToDate: asset.maintenanceUpToDate,
+        lastDate: asset.lastMaintenanceDate,
+        nextDate: asset.nextMaintenanceDate,
+        maintainedBy: asset.maintainedById,
+      }),
+    );
+
+    return {
+      message: 'Maintenance information updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateMaintenanceSchedule(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    scheduleDto: MaintenanceScheduleDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldSchedule = asset.maintenanceScheduleConfig;
+
+    asset.maintenanceScheduleFrequency = scheduleDto.frequency;
+    asset.maintenanceScheduleConfig = {
+      frequency: scheduleDto.frequency,
+      customDays: scheduleDto.customDays || [],
+      startDate: scheduleDto.startDate,
+      endDate: scheduleDto.endDate,
+      neverEnding: scheduleDto.neverEnding,
+      excludeWeekends: scheduleDto.excludeWeekends || false,
+    };
+
+    // Auto-calculate both last and next maintenance dates
+    asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
+    asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
+    asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
+
+    asset.updatedBy = userId;
+    await this.assetRepository.save(asset);
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.MAINTENANCE_SCHEDULE_UPDATED,
+      userId,
+      'Maintenance schedule updated',
+      JSON.stringify(oldSchedule),
+      JSON.stringify(asset.maintenanceScheduleConfig),
+    );
+
+    return {
+      message: 'Maintenance schedule updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateFailureProbability(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    failureDto: UpdateFailureProbabilityDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.failureProbability;
+    asset.failureProbability = failureDto.failureProbability;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.FAILURE_PROBABILITY_UPDATED,
+      userId,
+      'Failure probability updated',
+      oldValue?.toString() || 'null',
+      asset.failureProbability.toString(),
+    );
+
+    return {
+      message: 'Failure probability updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateHealthStatus(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateHealthStatusDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['healthStatus'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.healthStatus?.name || 'null';
+    asset.healthStatusId = dto.healthStatusId;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['healthStatus'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.HEALTH_UPDATED,
+      userId,
+      'Health status updated',
+      oldValue,
+      updatedAsset.healthStatus?.name || 'null',
+    );
+
+    return {
+      message: 'Health status updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateComplianceStatus(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateComplianceStatusDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['complianceStatus'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.complianceStatus?.name || 'null';
+    asset.complianceStatusId = dto.complianceStatusId;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['complianceStatus'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.COMPLIANCE_UPDATED,
+      userId,
+      'Compliance status updated',
+      oldValue,
+      updatedAsset.complianceStatus?.name || 'null',
+    );
+
+    return {
+      message: 'Compliance status updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateCriticality(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateCriticalityDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['criticality'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.criticality?.name || 'null';
+    asset.criticalityId = dto.criticalityId;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['criticality'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.CRITICALITY_UPDATED,
+      userId,
+      'Criticality updated',
+      oldValue,
+      updatedAsset.criticality?.name || 'null',
+    );
+
+    return {
+      message: 'Criticality updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateAssetState(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateAssetStateDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['assetState'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.assetState?.name || 'null';
+    asset.assetStateId = dto.assetStateId;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['assetState'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.STATE_UPDATED,
+      userId,
+      'Asset state updated',
+      oldValue,
+      updatedAsset.assetState?.name || 'null',
+    );
+
+    return {
+      message: 'Asset state updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateAssignedTo(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateAssignedToDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['assignedTo'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.assignedTo?.email || 'null';
+    asset.assignedToId = dto.assignedToId;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['assignedTo'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.ASSIGNED_TO_UPDATED,
+      userId,
+      'Assigned to updated',
+      oldValue,
+      updatedAsset.assignedTo?.email || 'null',
+    );
+
+    return {
+      message: 'Assigned to updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async updateMaintainedBy(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    dto: UpdateMaintainedByDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+      relations: ['maintainedBy'],
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const oldValue = asset.maintainedBy?.email || 'null';
+    asset.maintainedById = dto.maintainedById;
+    asset.updatedBy = userId;
+
+    await this.assetRepository.save(asset);
+
+    const updatedAsset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      relations: ['maintainedBy'],
+    });
+
+    if (!updatedAsset) {
+      throw new NotFoundException('Asset not found after update');
+    }
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.MAINTAINED_BY_UPDATED,
+      userId,
+      'Maintained by updated',
+      oldValue,
+      updatedAsset.maintainedBy?.email || 'null',
+    );
+
+    return {
+      message: 'Maintained by updated successfully',
+      asset: await this.getAssetDetails(userId, siteId, assetId),
+    };
+  }
+
+  async createAssetUpdate(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    createUpdateDto: CreateAssetUpdateDto,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const update = this.assetUpdateRepository.create({
+      assetId,
+      content: createUpdateDto.content,
+      createdBy: userId,
+    });
+
+    await this.assetUpdateRepository.save(update);
+
+    return {
+      message: 'Asset update created successfully',
+      update: await this.assetUpdateRepository.findOne({
+        where: { id: update.id },
+        relations: ['creator'],
+      }),
+    };
+  }
+
+  async getAssetUpdates(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    page: number = 1,
+    limit: number = 10,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const skip = (page - 1) * limit;
+
+    const [updates, total] = await this.assetUpdateRepository.findAndCount({
+      where: { assetId },
+      relations: ['creator'],
+      order: { createdAt: 'DESC' },
+      skip,
+      take: limit,
+    });
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} update(s)`,
+      updates,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async deleteAssetUpdate(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    updateId: number,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const update = await this.assetUpdateRepository.findOne({
+      where: { id: updateId, assetId },
+    });
+
+    if (!update) {
+      throw new NotFoundException('Update not found');
+    }
+
+    const role = await this.checkUserRole(userId, siteId);
+    if (
+      update.createdBy !== userId &&
+      ![SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(role)
+    ) {
+      throw new ForbiddenException('Cannot delete this update');
+    }
+
+    await this.assetUpdateRepository.remove(update);
+
+    return { message: 'Update deleted successfully' };
+  }
+
+  async createAssetDocument(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    createDocumentDto: CreateAssetDocumentDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    const document = this.assetDocumentRepository.create({
+      ...createDocumentDto,
+      assetId,
+      uploadedBy: userId,
+    });
+
+    await this.assetDocumentRepository.save(document);
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.DOCUMENT_ADDED,
+      userId,
+      `Document "${document.name}" added`,
+    );
+
+    return {
+      message: 'Document added successfully',
+      document: await this.assetDocumentRepository.findOne({
+        where: { id: document.id },
+        relations: ['uploader'],
+      }),
+    };
+  }
+
+  async getAssetDocuments(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    page: number = 1,
+    limit: number = 10,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const skip = (page - 1) * limit;
+
+    const [documents, total] = await this.assetDocumentRepository.findAndCount({
+      where: { assetId },
+      relations: ['uploader'],
+      order: { createdAt: 'DESC' },
+      skip,
+      take: limit,
+    });
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} document(s)`,
+      documents,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async deleteAssetDocument(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    documentId: number,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const document = await this.assetDocumentRepository.findOne({
+      where: { id: documentId, assetId },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    const documentName = document.name;
+    await this.assetDocumentRepository.remove(document);
+
+    await this.createAuditLog(
+      assetId,
+      AuditActionType.DOCUMENT_REMOVED,
+      userId,
+      `Document "${documentName}" removed`,
+    );
+
+    return { message: 'Document deleted successfully' };
+  }
+
+  async getAssetAuditLogs(
+    userId: number,
+    siteId: number,
+    assetId: number,
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+    actionType?: AuditActionType,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const skip = (page - 1) * limit;
+
+    let query = this.auditLogRepository
+      .createQueryBuilder('log')
+      .leftJoinAndSelect('log.user', 'user')
+      .where('log.assetId = :assetId', { assetId });
+
+    if (actionType) {
+      query = query.andWhere('log.actionType = :actionType', { actionType });
+    }
+
+    if (search) {
+      query = query.andWhere(
+        '(LOWER(log.description) LIKE LOWER(:search) OR ' +
+          'LOWER(log.actionType) LIKE LOWER(:search) OR ' +
+          'LOWER(user.name) LIKE LOWER(:search) OR ' +
+          'LOWER(user.email) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const [logs, total] = await query
+      .orderBy('log.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} audit log(s)`,
+      logs: logs.map((log) => ({
+        id: log.id,
+        date: log.createdAt,
+        user: {
+          id: log.user.id,
+          name: log.user.name,
+          email: log.user.email,
+          profilePicture: log.user.profilePicture,
+        },
+        actionType: log.actionType,
+        description: log.description,
+        oldValue: log.oldValue,
+        newValue: log.newValue,
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+}

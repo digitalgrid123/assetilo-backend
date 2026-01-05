@@ -35,6 +35,12 @@ export class AssetState {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
+  @Column({ type: 'varchar', length: 7, nullable: true })
+  icon: string | null;
+
+  @Column({ default: false })
+  isDefault: boolean;
+
   @ManyToOne(() => Site, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'siteId' })
   site: Site;

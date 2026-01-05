@@ -5,6 +5,9 @@ import {
   MaxLength,
   IsInt,
   IsHexColor,
+  IsArray,
+  Min,
+  ArrayMinSize,
 } from 'class-validator';
 
 // Location DTO
@@ -13,6 +16,12 @@ export class CreateLocationDto {
   @IsNotEmpty({ message: 'Location name is required' })
   @MaxLength(255, { message: 'Location name cannot exceed 255 characters' })
   name: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateLocationDto {
@@ -20,6 +29,13 @@ export class UpdateLocationDto {
   @IsOptional()
   @MaxLength(255, { message: 'Location name cannot exceed 255 characters' })
   name?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
 // Compliance Status DTO
@@ -33,6 +49,12 @@ export class CreateComplianceStatusDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateComplianceStatusDto {
@@ -45,12 +67,19 @@ export class UpdateComplianceStatusDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
-// Asset Health DTO
-export class CreateAssetHealthDto {
+// Health Status DTO (renamed from Asset Health)
+export class CreateHealthStatusDto {
   @IsString()
-  @IsNotEmpty({ message: 'Asset health name is required' })
+  @IsNotEmpty({ message: 'Health status name is required' })
   @MaxLength(255)
   name: string;
 
@@ -63,9 +92,15 @@ export class CreateAssetHealthDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
-export class UpdateAssetHealthDto {
+export class UpdateHealthStatusDto {
   @IsString()
   @IsOptional()
   @MaxLength(255)
@@ -80,6 +115,13 @@ export class UpdateAssetHealthDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
 // Asset State DTO
@@ -93,6 +135,12 @@ export class CreateAssetStateDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateAssetStateDto {
@@ -105,6 +153,13 @@ export class UpdateAssetStateDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
 // Criticality DTO
@@ -122,6 +177,12 @@ export class CreateCriticalityDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateCriticalityDto {
@@ -138,6 +199,13 @@ export class UpdateCriticalityDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
 // Category DTO
@@ -151,6 +219,12 @@ export class CreateCategoryDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateCategoryDto {
@@ -163,6 +237,13 @@ export class UpdateCategoryDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }
 
 // Department DTO
@@ -176,6 +257,12 @@ export class CreateDepartmentDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds: number[];
 }
 
 export class UpdateDepartmentDto {
@@ -188,4 +275,11 @@ export class UpdateDepartmentDto {
   @IsOptional()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @ArrayMinSize(1, { message: 'At least one site must be selected' })
+  @Min(1, { each: true, message: 'Site ID must be greater than 0' })
+  siteIds?: number[];
 }

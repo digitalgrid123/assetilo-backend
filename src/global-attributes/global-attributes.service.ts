@@ -9,7 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Location } from './entities/location.entity';
 import { ComplianceStatus } from './entities/compliance-status.entity';
-import { AssetHealth } from './entities/asset-health.entity';
+
 import { AssetState } from './entities/asset-state.entity';
 import { Criticality } from './entities/criticality.entity';
 import { Category } from './entities/category.entity';
@@ -20,87 +20,104 @@ import {
   SiteMember,
   SiteMemberRole,
 } from '../organization/entities/site-member.entity';
+import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
+import { HealthStatus } from './entities/health-status.entity';
 
 enum AttributeType {
   LOCATION = 'LOCATION',
   COMPLIANCE_STATUS = 'COMPLIANCE_STATUS',
-  ASSET_HEALTH = 'ASSET_HEALTH',
+  HEALTH_STATUS = 'HEALTH_STATUS',
   ASSET_STATE = 'ASSET_STATE',
   CRITICALITY = 'CRITICALITY',
   CATEGORY = 'CATEGORY',
   DEPARTMENT = 'DEPARTMENT',
 }
 
+// Updated DTOs with siteIds array
 interface CreateLocationDto {
   name: string;
+  siteIds: number[];
 }
 
 interface UpdateLocationDto {
   name?: string;
+  siteIds?: number[];
 }
 
 interface CreateComplianceStatusDto {
   name: string;
   description?: string;
+  siteIds: number[];
 }
 
 interface UpdateComplianceStatusDto {
   name?: string;
   description?: string;
+  siteIds?: number[];
 }
 
-interface CreateAssetHealthDto {
+interface CreateHealthStatusDto {
   name: string;
   color?: string;
   description?: string;
+  siteIds: number[];
 }
 
-interface UpdateAssetHealthDto {
+interface UpdateHealthStatusDto {
   name?: string;
   color?: string;
   description?: string;
+  siteIds?: number[];
 }
 
 interface CreateAssetStateDto {
   name: string;
   description?: string;
+  siteIds: number[];
 }
 
 interface UpdateAssetStateDto {
   name?: string;
   description?: string;
+  siteIds?: number[];
 }
 
 interface CreateCriticalityDto {
   name: string;
   level?: number;
   description?: string;
+  siteIds: number[];
 }
 
 interface UpdateCriticalityDto {
   name?: string;
   level?: number;
   description?: string;
+  siteIds?: number[];
 }
 
 interface CreateCategoryDto {
   name: string;
   description?: string;
+  siteIds: number[];
 }
 
 interface UpdateCategoryDto {
   name?: string;
   description?: string;
+  siteIds?: number[];
 }
 
 interface CreateDepartmentDto {
   name: string;
   description?: string;
+  siteIds: number[];
 }
 
 interface UpdateDepartmentDto {
   name?: string;
   description?: string;
+  siteIds?: number[];
 }
 
 export interface PaginatedResponse<T> {
@@ -128,8 +145,8 @@ export class GlobalAttributesService {
     private locationRepository: Repository<Location>,
     @InjectRepository(ComplianceStatus)
     private complianceStatusRepository: Repository<ComplianceStatus>,
-    @InjectRepository(AssetHealth)
-    private assetHealthRepository: Repository<AssetHealth>,
+    @InjectRepository(HealthStatus)
+    private healthStatusRepository: Repository<HealthStatus>,
     @InjectRepository(AssetState)
     private assetStateRepository: Repository<AssetState>,
     @InjectRepository(Criticality)
@@ -144,6 +161,7 @@ export class GlobalAttributesService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
+    private defaultAttributesSeeder: DefaultAttributesSeeder,
   ) {}
 
   private async checkUserRole(
@@ -174,30 +192,25 @@ export class GlobalAttributesService {
     return member.role;
   }
 
-  private async canCreate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return (
-      role === SiteMemberRole.SUPERADMIN || role === SiteMemberRole.SITE_ADMIN
-    );
-  }
+  private async validateUserAccessToSites(
+    userId: number,
+    siteIds: number[],
+  ): Promise<void> {
+    if (!siteIds || siteIds.length === 0) {
+      throw new BadRequestException('At least one site must be selected');
+    }
 
-  private async canUpdate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return (
-      role === SiteMemberRole.SUPERADMIN || role === SiteMemberRole.SITE_ADMIN
-    );
-  }
-
-  private async canDelete(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return (
-      role === SiteMemberRole.SUPERADMIN || role === SiteMemberRole.SITE_ADMIN
-    );
-  }
-
-  private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
-    return true;
+    for (const siteId of siteIds) {
+      const role = await this.checkUserRole(userId, siteId);
+      if (
+        role !== SiteMemberRole.SUPERADMIN &&
+        role !== SiteMemberRole.SITE_ADMIN
+      ) {
+        throw new ForbiddenException(
+          `User does not have admin access to site ${siteId}`,
+        );
+      }
+    }
   }
 
   private validatePagination(page: number, limit: number): void {
@@ -276,7 +289,7 @@ export class GlobalAttributesService {
     const prefixes = {
       [AttributeType.LOCATION]: 'LOC',
       [AttributeType.COMPLIANCE_STATUS]: 'CS',
-      [AttributeType.ASSET_HEALTH]: 'AH',
+      [AttributeType.HEALTH_STATUS]: 'HS',
       [AttributeType.ASSET_STATE]: 'AS',
       [AttributeType.CRITICALITY]: 'CR',
       [AttributeType.CATEGORY]: 'CAT',
@@ -290,7 +303,7 @@ export class GlobalAttributesService {
   ): Repository<
     | Location
     | ComplianceStatus
-    | AssetHealth
+    | HealthStatus
     | AssetState
     | Criticality
     | Category
@@ -299,7 +312,7 @@ export class GlobalAttributesService {
     const repos = {
       [AttributeType.LOCATION]: this.locationRepository,
       [AttributeType.COMPLIANCE_STATUS]: this.complianceStatusRepository,
-      [AttributeType.ASSET_HEALTH]: this.assetHealthRepository,
+      [AttributeType.HEALTH_STATUS]: this.healthStatusRepository,
       [AttributeType.ASSET_STATE]: this.assetStateRepository,
       [AttributeType.CRITICALITY]: this.criticalityRepository,
       [AttributeType.CATEGORY]: this.categoryRepository,
@@ -308,51 +321,52 @@ export class GlobalAttributesService {
     return repos[type];
   }
 
-  // LOCATIONS
-  async createLocation(
-    userId: number,
-    siteId: number,
-    createLocationDto: CreateLocationDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== LOCATIONS =====
+  async createLocation(userId: number, createLocationDto: CreateLocationDto) {
+    await this.validateUserAccessToSites(userId, createLocationDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdLocations: Location[] = [];
 
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
+    for (const siteId of createLocationDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.locationRepository.findOne({
-      where: { siteId, name: createLocationDto.name },
-    });
+      if (!site) {
+        throw new NotFoundException(`Site ${siteId} not found`);
+      }
 
-    if (existing) {
-      throw new ConflictException(
-        `Location with name "${createLocationDto.name}" already exists in this site`,
+      const existing = await this.locationRepository.findOne({
+        where: { siteId, name: createLocationDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Location with name "${createLocationDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.LOCATION,
       );
+
+      const location = this.locationRepository.create({
+        name: createLocationDto.name,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.locationRepository.save(location);
+      createdLocations.push(location);
     }
-
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.LOCATION,
-    );
-
-    const location = this.locationRepository.create({
-      name: createLocationDto.name,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.locationRepository.save(location);
 
     return {
-      message: 'Location created successfully',
-      location,
+      message: `Location created successfully in ${createdLocations.length} site(s)`,
+      locations: createdLocations,
     };
   }
 
@@ -361,7 +375,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -390,7 +404,15 @@ export class GlobalAttributesService {
     locationId: number,
     updateLocationDto: UpdateLocationDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const location = await this.locationRepository.findOne({
       where: { id: locationId, siteId },
@@ -422,7 +444,15 @@ export class GlobalAttributesService {
   }
 
   async deleteLocation(userId: number, siteId: number, locationId: number) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const location = await this.locationRepository.findOne({
       where: { id: locationId, siteId },
@@ -437,52 +467,56 @@ export class GlobalAttributesService {
     return { message: 'Location deleted successfully' };
   }
 
-  // COMPLIANCE STATUS
+  // ===== COMPLIANCE STATUS =====
   async createComplianceStatus(
     userId: number,
-    siteId: number,
     createDto: CreateComplianceStatusDto,
   ) {
-    await this.canCreate(userId, siteId);
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdStatuses: ComplianceStatus[] = [];
 
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.complianceStatusRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) {
+        throw new NotFoundException(`Site ${siteId} not found`);
+      }
 
-    if (existing) {
-      throw new ConflictException(
-        `Compliance status with name "${createDto.name}" already exists`,
+      const existing = await this.complianceStatusRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Compliance status with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.COMPLIANCE_STATUS,
       );
+
+      const status = this.complianceStatusRepository.create({
+        name: createDto.name,
+        description: createDto.description,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.complianceStatusRepository.save(status);
+      createdStatuses.push(status);
     }
-
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.COMPLIANCE_STATUS,
-    );
-
-    const status = this.complianceStatusRepository.create({
-      name: createDto.name,
-      description: createDto.description,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.complianceStatusRepository.save(status);
 
     return {
-      message: 'Compliance status created successfully',
-      complianceStatus: status,
+      message: `Compliance status created successfully in ${createdStatuses.length} site(s)`,
+      complianceStatuses: createdStatuses,
     };
   }
 
@@ -491,7 +525,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -521,7 +555,15 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateComplianceStatusDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const status = await this.complianceStatusRepository.findOne({
       where: { id: statusId, siteId },
@@ -561,7 +603,15 @@ export class GlobalAttributesService {
     siteId: number,
     statusId: number,
   ) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const status = await this.complianceStatusRepository.findOne({
       where: { id: statusId, siteId },
@@ -576,185 +626,206 @@ export class GlobalAttributesService {
     return { message: 'Compliance status deleted successfully' };
   }
 
-  // ASSET HEALTH
-  async createAssetHealth(
-    userId: number,
-    siteId: number,
-    createDto: CreateAssetHealthDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== HEALTH STATUS (renamed from Asset Health) =====
+  async createHealthStatus(userId: number, createDto: CreateHealthStatusDto) {
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdHealthStatuses: HealthStatus[] = [];
 
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.assetHealthRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) {
+        throw new NotFoundException(`Site ${siteId} not found`);
+      }
 
-    if (existing) {
-      throw new ConflictException(
-        `Asset health with name "${createDto.name}" already exists`,
+      const existing = await this.healthStatusRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Health status with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.HEALTH_STATUS,
       );
+
+      const healthStatus = this.healthStatusRepository.create({
+        name: createDto.name,
+        color: createDto.color,
+        description: createDto.description,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      const savedHealthStatus =
+        await this.healthStatusRepository.save(healthStatus);
+      createdHealthStatuses.push(savedHealthStatus);
     }
-
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.ASSET_HEALTH,
-    );
-
-    const health = this.assetHealthRepository.create({
-      name: createDto.name,
-      color: createDto.color,
-      description: createDto.description,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.assetHealthRepository.save(health);
 
     return {
-      message: 'Asset health created successfully',
-      assetHealth: health,
+      message: `Health status created successfully in ${createdHealthStatuses.length} site(s)`,
+      healthStatuses: createdHealthStatuses,
     };
   }
 
-  async getAssetHealths(
+  async getHealthStatuses(
     userId: number,
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
 
     this.validatePagination(page, limit);
 
-    const [healths, total] = await this.assetHealthRepository.findAndCount({
-      where: { siteId, isActive: true },
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const [healthStatuses, total] =
+      await this.healthStatusRepository.findAndCount({
+        where: { siteId, isActive: true },
+        order: { createdAt: 'DESC' },
+        skip: (page - 1) * limit,
+        take: limit,
+      });
 
     return this.createPaginatedResponse(
-      healths,
+      healthStatuses,
       total,
       page,
       limit,
-      `Found ${total} asset health(s)`,
+      `Found ${total} health status(es)`,
     );
   }
 
-  async updateAssetHealth(
+  async updateHealthStatus(
     userId: number,
     siteId: number,
-    healthId: number,
-    updateDto: UpdateAssetHealthDto,
+    statusId: number,
+    updateDto: UpdateHealthStatusDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
 
-    const health = await this.assetHealthRepository.findOne({
-      where: { id: healthId, siteId },
-    });
-
-    if (!health) {
-      throw new NotFoundException('Asset health not found');
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
     }
 
-    if (updateDto.name && updateDto.name !== health.name) {
-      const existing = await this.assetHealthRepository.findOne({
+    const healthStatus = await this.healthStatusRepository.findOne({
+      where: { id: statusId, siteId },
+    });
+
+    if (!healthStatus) {
+      throw new NotFoundException('Health status not found');
+    }
+
+    if (updateDto.name && updateDto.name !== healthStatus.name) {
+      const existing = await this.healthStatusRepository.findOne({
         where: { siteId, name: updateDto.name },
       });
       if (existing) {
         throw new ConflictException(
-          `Asset health with name "${updateDto.name}" already exists`,
+          `Health status with name "${updateDto.name}" already exists`,
         );
       }
-      health.name = updateDto.name;
+      healthStatus.name = updateDto.name;
     }
 
-    if (updateDto.color !== undefined) health.color = updateDto.color || null;
+    if (updateDto.color !== undefined)
+      healthStatus.color = updateDto.color || null;
     if (updateDto.description !== undefined)
-      health.description = updateDto.description || null;
+      healthStatus.description = updateDto.description || null;
 
-    health.updatedBy = userId;
-    await this.assetHealthRepository.save(health);
+    healthStatus.updatedBy = userId;
+    await this.healthStatusRepository.save(healthStatus);
 
     return {
-      message: 'Asset health updated successfully',
-      assetHealth: health,
+      message: 'Health status updated successfully',
+      healthStatus,
     };
   }
 
-  async deleteAssetHealth(userId: number, siteId: number, healthId: number) {
-    await this.canDelete(userId, siteId);
+  async deleteHealthStatus(userId: number, siteId: number, statusId: number) {
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
 
-    const health = await this.assetHealthRepository.findOne({
-      where: { id: healthId, siteId },
-    });
-
-    if (!health) {
-      throw new NotFoundException('Asset health not found');
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
     }
 
-    await this.assetHealthRepository.remove(health);
+    const healthStatus = await this.healthStatusRepository.findOne({
+      where: { id: statusId, siteId },
+    });
 
-    return { message: 'Asset health deleted successfully' };
+    if (!healthStatus) {
+      throw new NotFoundException('Health status not found');
+    }
+
+    await this.healthStatusRepository.remove(healthStatus);
+
+    return { message: 'Health status deleted successfully' };
   }
 
-  // ASSET STATE
-  async createAssetState(
-    userId: number,
-    siteId: number,
-    createDto: CreateAssetStateDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== ASSET STATE =====
+  async createAssetState(userId: number, createDto: CreateAssetStateDto) {
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdStates: AssetState[] = [];
 
-    if (!site) throw new NotFoundException('Site not found');
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.assetStateRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) throw new NotFoundException(`Site ${siteId} not found`);
 
-    if (existing) {
-      throw new ConflictException(
-        `Asset state with name "${createDto.name}" already exists`,
+      const existing = await this.assetStateRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Asset state with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.ASSET_STATE,
       );
+
+      const state = this.assetStateRepository.create({
+        name: createDto.name,
+        description: createDto.description,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.assetStateRepository.save(state);
+      createdStates.push(state);
     }
 
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.ASSET_STATE,
-    );
-
-    const state = this.assetStateRepository.create({
-      name: createDto.name,
-      description: createDto.description,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.assetStateRepository.save(state);
-
     return {
-      message: 'Asset state created successfully',
-      assetState: state,
+      message: `Asset state created successfully in ${createdStates.length} site(s)`,
+      assetStates: createdStates,
     };
   }
 
@@ -763,7 +834,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -792,7 +863,15 @@ export class GlobalAttributesService {
     stateId: number,
     updateDto: UpdateAssetStateDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const state = await this.assetStateRepository.findOne({
       where: { id: stateId, siteId },
@@ -825,7 +904,15 @@ export class GlobalAttributesService {
   }
 
   async deleteAssetState(userId: number, siteId: number, stateId: number) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const state = await this.assetStateRepository.findOne({
       where: { id: stateId, siteId },
@@ -838,51 +925,52 @@ export class GlobalAttributesService {
     return { message: 'Asset state deleted successfully' };
   }
 
-  // CRITICALITY
-  async createCriticality(
-    userId: number,
-    siteId: number,
-    createDto: CreateCriticalityDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== CRITICALITY =====
+  async createCriticality(userId: number, createDto: CreateCriticalityDto) {
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdCriticalities: Criticality[] = [];
 
-    if (!site) throw new NotFoundException('Site not found');
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.criticalityRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) throw new NotFoundException(`Site ${siteId} not found`);
 
-    if (existing) {
-      throw new ConflictException(
-        `Criticality with name "${createDto.name}" already exists`,
+      const existing = await this.criticalityRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Criticality with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.CRITICALITY,
       );
+
+      const criticality = this.criticalityRepository.create({
+        name: createDto.name,
+        level: createDto.level,
+        description: createDto.description,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.criticalityRepository.save(criticality);
+      createdCriticalities.push(criticality);
     }
 
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.CRITICALITY,
-    );
-
-    const criticality = this.criticalityRepository.create({
-      name: createDto.name,
-      level: createDto.level,
-      description: createDto.description,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.criticalityRepository.save(criticality);
-
     return {
-      message: 'Criticality created successfully',
-      criticality,
+      message: `Criticality created successfully in ${createdCriticalities.length} site(s)`,
+      criticalities: createdCriticalities,
     };
   }
 
@@ -891,7 +979,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -921,7 +1009,15 @@ export class GlobalAttributesService {
     criticalityId: number,
     updateDto: UpdateCriticalityDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const criticality = await this.criticalityRepository.findOne({
       where: { id: criticalityId, siteId },
@@ -960,7 +1056,15 @@ export class GlobalAttributesService {
     siteId: number,
     criticalityId: number,
   ) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const criticality = await this.criticalityRepository.findOne({
       where: { id: criticalityId, siteId },
@@ -973,50 +1077,51 @@ export class GlobalAttributesService {
     return { message: 'Criticality deleted successfully' };
   }
 
-  // CATEGORY
-  async createCategory(
-    userId: number,
-    siteId: number,
-    createDto: CreateCategoryDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== CATEGORY =====
+  async createCategory(userId: number, createDto: CreateCategoryDto) {
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdCategories: Category[] = [];
 
-    if (!site) throw new NotFoundException('Site not found');
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.categoryRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) throw new NotFoundException(`Site ${siteId} not found`);
 
-    if (existing) {
-      throw new ConflictException(
-        `Category with name "${createDto.name}" already exists`,
+      const existing = await this.categoryRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Category with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.CATEGORY,
       );
+
+      const category = this.categoryRepository.create({
+        name: createDto.name,
+        description: createDto.description,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.categoryRepository.save(category);
+      createdCategories.push(category);
     }
 
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.CATEGORY,
-    );
-
-    const category = this.categoryRepository.create({
-      name: createDto.name,
-      description: createDto.description,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.categoryRepository.save(category);
-
     return {
-      message: 'Category created successfully',
-      category,
+      message: `Category created successfully in ${createdCategories.length} site(s)`,
+      categories: createdCategories,
     };
   }
 
@@ -1025,7 +1130,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -1054,7 +1159,15 @@ export class GlobalAttributesService {
     categoryId: number,
     updateDto: UpdateCategoryDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const category = await this.categoryRepository.findOne({
       where: { id: categoryId, siteId },
@@ -1087,7 +1200,15 @@ export class GlobalAttributesService {
   }
 
   async deleteCategory(userId: number, siteId: number, categoryId: number) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const category = await this.categoryRepository.findOne({
       where: { id: categoryId, siteId },
@@ -1100,50 +1221,51 @@ export class GlobalAttributesService {
     return { message: 'Category deleted successfully' };
   }
 
-  // DEPARTMENT
-  async createDepartment(
-    userId: number,
-    siteId: number,
-    createDto: CreateDepartmentDto,
-  ) {
-    await this.canCreate(userId, siteId);
+  // ===== DEPARTMENT =====
+  async createDepartment(userId: number, createDto: CreateDepartmentDto) {
+    await this.validateUserAccessToSites(userId, createDto.siteIds);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const createdDepartments: Department[] = [];
 
-    if (!site) throw new NotFoundException('Site not found');
+    for (const siteId of createDto.siteIds) {
+      const site = await this.siteRepository.findOne({
+        where: { id: siteId },
+        relations: ['organization'],
+      });
 
-    const existing = await this.departmentRepository.findOne({
-      where: { siteId, name: createDto.name },
-    });
+      if (!site) throw new NotFoundException(`Site ${siteId} not found`);
 
-    if (existing) {
-      throw new ConflictException(
-        `Department with name "${createDto.name}" already exists`,
+      const existing = await this.departmentRepository.findOne({
+        where: { siteId, name: createDto.name },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Department with name "${createDto.name}" already exists in site ${siteId}`,
+        );
+      }
+
+      const systemCode = await this.generateSystemCode(
+        siteId,
+        AttributeType.DEPARTMENT,
       );
+
+      const department = this.departmentRepository.create({
+        name: createDto.name,
+        description: createDto.description || null,
+        systemCode,
+        siteId,
+        organizationId: site.organizationId,
+        createdBy: userId,
+      });
+
+      await this.departmentRepository.save(department);
+      createdDepartments.push(department);
     }
 
-    const systemCode = await this.generateSystemCode(
-      siteId,
-      AttributeType.DEPARTMENT,
-    );
-
-    const department = this.departmentRepository.create({
-      name: createDto.name,
-      description: createDto.description || null,
-      systemCode,
-      siteId,
-      organizationId: site.organizationId,
-      createdBy: userId,
-    });
-
-    await this.departmentRepository.save(department);
-
     return {
-      message: 'Department created successfully',
-      department,
+      message: `Department created successfully in ${createdDepartments.length} site(s)`,
+      departments: createdDepartments,
     };
   }
 
@@ -1152,7 +1274,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.canRead(userId, siteId);
+    await this.checkUserRole(userId, siteId);
 
     const page = paginationDto.page || 1;
     const limit = paginationDto.limit || 10;
@@ -1181,7 +1303,15 @@ export class GlobalAttributesService {
     departmentId: number,
     updateDto: UpdateDepartmentDto,
   ) {
-    await this.canUpdate(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can update attributes');
+    }
 
     const department = await this.departmentRepository.findOne({
       where: { id: departmentId, siteId },
@@ -1214,7 +1344,15 @@ export class GlobalAttributesService {
   }
 
   async deleteDepartment(userId: number, siteId: number, departmentId: number) {
-    await this.canDelete(userId, siteId);
+    await this.checkUserRole(userId, siteId);
+    const role = await this.checkUserRole(userId, siteId);
+
+    if (
+      role !== SiteMemberRole.SUPERADMIN &&
+      role !== SiteMemberRole.SITE_ADMIN
+    ) {
+      throw new ForbiddenException('Only admin users can delete attributes');
+    }
 
     const department = await this.departmentRepository.findOne({
       where: { id: departmentId, siteId },

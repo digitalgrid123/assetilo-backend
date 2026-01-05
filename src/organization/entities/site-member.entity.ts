@@ -1,4 +1,3 @@
-// src/organization/entities/site-member.entity.ts
 import {
   Entity,
   Column,

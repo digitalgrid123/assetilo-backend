@@ -11,6 +11,7 @@ import { UploadModule } from './upload/upload.module';
 import { OrganizationModule } from './organization/organization.module';
 import { LocationModule } from './location/location.module';
 import { GlobalAttributesModule } from './global-attributes/global-attributes.module';
+import { AssetModule } from './asset/asset.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { GlobalAttributesModule } from './global-attributes/global-attributes.mo
     OrganizationModule,
     LocationModule,
     GlobalAttributesModule,
+    AssetModule,
   ],
   controllers: [AppController],
   providers: [AppService],

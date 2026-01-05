@@ -1,4 +1,3 @@
-// src/auth/entities/user.entity.ts
 import {
   Entity,
   Column,
@@ -37,6 +36,9 @@ export class User {
 
   @Column({ nullable: true, type: 'timestamp' })
   verificationCodeExpiry?: Date | null;
+
+  @Column({ default: false })
+  isWelcomeCompleted: boolean;
 
   @Column({ default: false })
   onboardingCompleted: boolean;
