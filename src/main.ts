@@ -8,20 +8,24 @@ async function bootstrap() {
 
   app.enableCors({
     origin: [
-      process.env.FRONTEND_URL || 'http://localhost:3000',
       'https://assetilo.com',
-      'https://*.assetilo.com', // Allow all subdomains
-    ],
-    credentials: true, // IMPORTANT: Allow cookies to be sent
+      'https://www.assetilo.com',
+      'https://api.assetilo.com',
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:3000'
+        : undefined,
+    ].filter(Boolean), // Remove undefined values
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
       'Accept',
       'X-Requested-With',
+      'X-CSRF-Token',
     ],
-    exposedHeaders: ['Content-Length', 'X-JSON-Response-Availability'],
-    maxAge: 3600, // Cache preflight requests for 1 hour
+    exposedHeaders: ['Set-Cookie', 'Authorization'],
+    maxAge: 3600,
   });
 
   app.use(cookieParser());
