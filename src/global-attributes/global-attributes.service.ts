@@ -17,6 +17,7 @@ import { Department } from './entities/department.entity';
 import { Site } from '../organization/entities/site.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import {
+  InvitationStatus,
   SiteMember,
   SiteMemberRole,
 } from '../organization/entities/site-member.entity';
@@ -170,19 +171,26 @@ export class GlobalAttributesService {
   ): Promise<SiteMemberRole> {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
-      relations: ['organization'],
+      relations: ['organization'], // ← Explicitly load organization
     });
 
     if (!site) {
       throw new NotFoundException('Site not found');
     }
 
+    // Check if user is organization owner (superadmin)
     if (site.organization.createdBy === userId) {
       return SiteMemberRole.SUPERADMIN;
     }
 
+    // Check site membership - add relations here
     const member = await this.siteMemberRepository.findOne({
-      where: { siteId, userId },
+      where: {
+        siteId,
+        userId,
+        status: InvitationStatus.ACTIVE, // ← Only active members
+      },
+      relations: ['site', 'site.organization'], // ← Load relations
     });
 
     if (!member) {
