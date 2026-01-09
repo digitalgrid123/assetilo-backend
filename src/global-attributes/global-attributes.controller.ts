@@ -66,10 +66,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getLocations(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
@@ -123,11 +125,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getComplianceStatuses(
       req.user.id,
       siteId,
-      { page, limit },
+      { page, limit, search },
     );
   }
 
@@ -161,7 +164,7 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== HEALTH STATUS (renamed from Asset Health) ==========
+  // ========== HEALTH STATUS ==========
   @UseGuards(JwtAuthGuard)
   @Post('health-statuses')
   async createHealthStatus(
@@ -181,10 +184,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getHealthStatuses(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
@@ -238,10 +243,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getAssetStates(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
@@ -295,10 +302,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getCriticalities(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
@@ -349,10 +358,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getCategories(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
@@ -406,10 +417,12 @@ export class GlobalAttributesController {
     @Param('siteId', ParseIntPipe) siteId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getDepartments(req.user.id, siteId, {
       page,
       limit,
+      search,
     });
   }
 
