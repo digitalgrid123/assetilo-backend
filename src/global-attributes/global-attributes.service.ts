@@ -6,10 +6,9 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, ILike } from 'typeorm';
 import { Location } from './entities/location.entity';
 import { ComplianceStatus } from './entities/compliance-status.entity';
-
 import { AssetState } from './entities/asset-state.entity';
 import { Criticality } from './entities/criticality.entity';
 import { Category } from './entities/category.entity';
@@ -34,7 +33,6 @@ enum AttributeType {
   DEPARTMENT = 'DEPARTMENT',
 }
 
-// Updated DTOs with siteIds array
 interface CreateLocationDto {
   name: string;
   siteIds: number[];
@@ -137,6 +135,7 @@ export interface PaginatedResponse<T> {
 interface PaginationDto {
   page?: number;
   limit?: number;
+  search?: string;
 }
 
 @Injectable()
@@ -171,26 +170,24 @@ export class GlobalAttributesService {
   ): Promise<SiteMemberRole> {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
-      relations: ['organization'], // ← Explicitly load organization
+      relations: ['organization'],
     });
 
     if (!site) {
       throw new NotFoundException('Site not found');
     }
 
-    // Check if user is organization owner (superadmin)
     if (site.organization.createdBy === userId) {
       return SiteMemberRole.SUPERADMIN;
     }
 
-    // Check site membership - add relations here
     const member = await this.siteMemberRepository.findOne({
       where: {
         siteId,
         userId,
-        status: InvitationStatus.ACTIVE, // ← Only active members
+        status: InvitationStatus.ACTIVE,
       },
-      relations: ['site', 'site.organization'], // ← Load relations
+      relations: ['site', 'site.organization'],
     });
 
     if (!member) {
@@ -250,6 +247,13 @@ export class GlobalAttributesService {
         hasPreviousPage: page > 1,
       },
     };
+  }
+
+  private buildSearchWhere(search?: string) {
+    if (!search || search.trim() === '') {
+      return {};
+    }
+    return { name: ILike(`%${search}%`) };
   }
 
   private async generateSystemCode(
@@ -390,8 +394,10 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [locations, total] = await this.locationRepository.findAndCount({
-      where: { siteId, isActive: true },
+      where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -540,9 +546,11 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [statuses, total] =
       await this.complianceStatusRepository.findAndCount({
-        where: { siteId, isActive: true },
+        where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
         skip: (page - 1) * limit,
         take: limit,
@@ -634,7 +642,7 @@ export class GlobalAttributesService {
     return { message: 'Compliance status deleted successfully' };
   }
 
-  // ===== HEALTH STATUS (renamed from Asset Health) =====
+  // ===== HEALTH STATUS =====
   async createHealthStatus(userId: number, createDto: CreateHealthStatusDto) {
     await this.validateUserAccessToSites(userId, createDto.siteIds);
 
@@ -698,9 +706,11 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [healthStatuses, total] =
       await this.healthStatusRepository.findAndCount({
-        where: { siteId, isActive: true },
+        where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
         skip: (page - 1) * limit,
         take: limit,
@@ -849,8 +859,10 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [states, total] = await this.assetStateRepository.findAndCount({
-      where: { siteId, isActive: true },
+      where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -994,9 +1006,11 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [criticalities, total] =
       await this.criticalityRepository.findAndCount({
-        where: { siteId, isActive: true },
+        where: { siteId, isActive: true, ...searchWhere },
         order: { level: 'ASC' },
         skip: (page - 1) * limit,
         take: limit,
@@ -1145,8 +1159,10 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [categories, total] = await this.categoryRepository.findAndCount({
-      where: { siteId, isActive: true },
+      where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -1289,8 +1305,10 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
+
     const [departments, total] = await this.departmentRepository.findAndCount({
-      where: { siteId, isActive: true },
+      where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,

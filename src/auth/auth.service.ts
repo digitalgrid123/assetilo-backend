@@ -167,39 +167,40 @@ export class AuthService {
     return count > 0;
   }
 
-  private async getUserOrganizations(userId: number): Promise<Organization[]> {
-    // Get organizations where user is creator
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-      relations: ['organizations'],
-    });
+  // In AuthService - COMPLETELY REWRITE getUserOrganizations:
 
+  private async getUserOrganizations(userId: number): Promise<Organization[]> {
     const orgMap = new Map<number, Organization>();
 
-    if (user?.organizations) {
-      user.organizations.forEach((org) => {
-        orgMap.set(org.id, org);
-      });
-    }
-
-    // Get organizations through ACTIVE site membership only
-    const siteMembers = await this.siteMemberRepository.findOne({
-      where: {
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-      relations: ['site', 'site.organization'],
+    // ✅ STEP 1: Get organizations where user is creator
+    const createdOrgs = await this.organizationRepository.find({
+      where: { createdBy: userId },
     });
 
-    if (siteMembers?.site?.organization) {
-      orgMap.set(
-        siteMembers.site.organization.id,
-        siteMembers.site.organization,
-      );
-    }
+    createdOrgs.forEach((org) => {
+      orgMap.set(org.id, org);
+    });
 
+    // ✅ STEP 2: Get ALL organizations through ACTIVE site membership
+    const siteMembers = await this.siteMemberRepository
+      .createQueryBuilder('member')
+      .innerJoinAndSelect('member.site', 'site')
+      .innerJoinAndSelect('site.organization', 'org')
+      .where('member.userId = :userId', { userId })
+      .andWhere('member.status = :status', { status: InvitationStatus.ACTIVE })
+      .distinct(true)
+      .getMany();
+
+    siteMembers.forEach((member) => {
+      if (member.site?.organization) {
+        orgMap.set(member.site.organization.id, member.site.organization);
+      }
+    });
+
+    // ✅ STEP 3: Return all unique organizations
     return Array.from(orgMap.values());
   }
+
   private async findUserForAuth(email: string, needsOrganizations = false) {
     if (needsOrganizations) {
       return this.userRepository.findOne({
@@ -511,7 +512,6 @@ export class AuthService {
 
     const user = await this.userRepository.findOne({
       where: { id: payload.sub },
-      relations: ['organizations'], // ← Load organizations
     });
 
     if (!user) {
@@ -521,6 +521,7 @@ export class AuthService {
     const { accessToken, refreshToken: newRefreshToken } =
       this.generateTokens(user);
 
+    // ✅ GET ALL ORGANIZATIONS
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     this.setAuthCookie(
@@ -531,10 +532,10 @@ export class AuthService {
       user.isWelcomeCompleted,
     );
 
-    // Return organizations with refresh response
+    // ✅ RETURN ALL ORGANIZATIONS
     return {
       success: true,
-      organizations: allOrganizations, // ← Add this
+      organizations: allOrganizations,
     };
   }
 
