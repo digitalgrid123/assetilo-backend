@@ -10,7 +10,6 @@ import {
   Request,
   ParseIntPipe,
   Query,
-  DefaultValuePipe,
 } from '@nestjs/common';
 
 import { Request as ExpressRequest } from 'express';
@@ -64,8 +63,10 @@ export class GlobalAttributesController {
   async getLocations(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getLocations(req.user.id, siteId, {
@@ -123,8 +124,10 @@ export class GlobalAttributesController {
   async getComplianceStatuses(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getComplianceStatuses(
@@ -182,8 +185,10 @@ export class GlobalAttributesController {
   async getHealthStatuses(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getHealthStatuses(req.user.id, siteId, {
@@ -241,8 +246,10 @@ export class GlobalAttributesController {
   async getAssetStates(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getAssetStates(req.user.id, siteId, {
@@ -300,8 +307,10 @@ export class GlobalAttributesController {
   async getCriticalities(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getCriticalities(req.user.id, siteId, {
@@ -356,8 +365,10 @@ export class GlobalAttributesController {
   async getCategories(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getCategories(req.user.id, siteId, {
@@ -415,8 +426,10 @@ export class GlobalAttributesController {
   async getDepartments(
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true }))
+    limit?: number,
     @Query('search') search?: string,
   ): Promise<PaginatedResponse<any>> {
     return this.globalAttributesService.getDepartments(req.user.id, siteId, {

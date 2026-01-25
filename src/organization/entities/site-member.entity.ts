@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 import { Site } from './site.entity';
 import { User } from '../../auth/entities/user.entity';
+import { Department } from '../../global-attributes/entities/department.entity';
 import { randomBytes } from 'crypto';
 
 export enum SiteMemberRole {
@@ -79,6 +80,16 @@ export class SiteMember {
 
   @Column({ nullable: true })
   dateJoined?: Date;
+
+  @Column({ nullable: true })
+  departmentId?: number;
+
+  @ManyToOne(() => Department, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'departmentId' })
+  department?: Department;
 
   @Column({ nullable: true })
   invitedBy?: number;

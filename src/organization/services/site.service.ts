@@ -273,6 +273,7 @@ export class SiteService {
     page?: number,
     limit?: number,
     search?: string,
+    fields?: string, // Add this parameter
   ) {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
@@ -302,7 +303,23 @@ export class SiteService {
       );
     }
 
-    if (page !== undefined && limit !== undefined) {
+    // Select specific fields if requested
+    if (fields) {
+      const allowedFields = ['id', 'name', 'iconColor', 'systemCode'];
+      const requestedFields = fields.split(',').map((f) => f.trim());
+      const validFields = requestedFields.filter((f) =>
+        allowedFields.includes(f),
+      );
+
+      if (validFields.length > 0) {
+        query = query.select(validFields.map((f) => `site.${f}`));
+      }
+    }
+
+    // Check if pagination parameters are provided
+    const shouldPaginate = page !== undefined && limit !== undefined;
+
+    if (shouldPaginate) {
       const validPage = Math.max(1, Math.floor(page));
       const validLimit = Math.max(1, Math.min(100, Math.floor(limit)));
       const skip = (validPage - 1) * validLimit;
@@ -327,6 +344,7 @@ export class SiteService {
       };
     }
 
+    // No pagination - return all sites
     const sites = await query.getMany();
     return { sites };
   }

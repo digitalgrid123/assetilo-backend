@@ -6,8 +6,9 @@ import {
   BadRequestException,
   UseGuards,
   Request,
+  UploadedFiles,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -144,6 +145,57 @@ export class UploadController {
       path: `/uploads/assets/${file.filename}`,
       size: file.size,
       mimetype: file.mimetype,
+    };
+  }
+  @Post('issue-images')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FilesInterceptor('files', 10, {
+      storage: diskStorage({
+        destination: './uploads/issues',
+        filename: (req, file, callback) => {
+          const uniqueName = `issue-${uuidv4()}${extname(file.originalname)}`;
+          callback(null, uniqueName);
+        },
+      }),
+      fileFilter: (req, file, callback) => {
+        if (!file.mimetype.match(/\/(jpg|jpeg|png|gif|webp)$/)) {
+          return callback(
+            new BadRequestException('Only image files are allowed!'),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+      limits: {
+        fileSize: 5 * 1024 * 1024, // 5MB per file
+      },
+    }),
+  )
+  uploadIssueImages(
+    @Request() req: JwtRequest,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('No files uploaded');
+    }
+
+    if (files.length > 10) {
+      throw new BadRequestException('Maximum 10 images allowed');
+    }
+
+    const uploadedFiles = files.map((file) => ({
+      filename: file.filename,
+      originalName: file.originalname,
+      path: `/uploads/issues/${file.filename}`,
+      size: file.size,
+      mimetype: file.mimetype,
+    }));
+
+    return {
+      message: 'Issue images uploaded successfully',
+      files: uploadedFiles,
+      count: uploadedFiles.length,
     };
   }
 }

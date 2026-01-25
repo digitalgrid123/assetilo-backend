@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "bad07b86-906f-48a6-87a0-ddc5a08c314e",
     "name": "Asset Management System - Complete API Collection",
-    "description": "Complete API collection for Asset Management System with all endpoints",
+    "description": "Complete API collection for Asset Management System with all endpoints documented",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     "_exporter_id": "29359631"
   },
@@ -2303,6 +2303,908 @@
           }
         }
       ]
+    },
+    {
+      "name": "19. People Management",
+      "item": [
+        {
+          "name": "19.1 Get People List",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people?skip=0&take=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people"
+              ],
+              "query": [
+                {
+                  "key": "skip",
+                  "value": "0"
+                },
+                {
+                  "key": "take",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "19.2 Get Person Details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "19.3 Get Person Assets",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/assets?skip=0&take=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "assets"
+              ],
+              "query": [
+                {
+                  "key": "skip",
+                  "value": "0"
+                },
+                {
+                  "key": "take",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "20. Tasks Management",
+      "item": [
+        {
+          "name": "20.1 Get Person Tasks",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/tasks?status=&priority=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "tasks"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                },
+                {
+                  "key": "priority",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "20.2 Create Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Maintenance Check\",\n  \"description\": \"Perform monthly maintenance check\",\n  \"status\": \"pending\",\n  \"priority\": \"high\",\n  \"dueDate\": \"2025-02-15\",\n  \"assignedToId\": {{personId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "tasks"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "20.3 Update Task",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Updated Task\",\n  \"status\": \"in_progress\",\n  \"priority\": \"medium\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/tasks/{{taskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "tasks",
+                "{{taskId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "20.4 Complete Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/tasks/{{taskId}}/complete",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "tasks",
+                "{{taskId}}",
+                "complete"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "21. Person Activity & Notes",
+      "item": [
+        {
+          "name": "21.1 Get Activity Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/activity-logs?skip=0&take=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "activity-logs"
+              ],
+              "query": [
+                {
+                  "key": "skip",
+                  "value": "0"
+                },
+                {
+                  "key": "take",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "21.2 Get Person Notes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/notes?skip=0&take=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "notes"
+              ],
+              "query": [
+                {
+                  "key": "skip",
+                  "value": "0"
+                },
+                {
+                  "key": "take",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "21.3 Create Person Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Performance Review\",\n  \"content\": \"Employee performed well this quarter\",\n  \"category\": \"review\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/notes",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "notes"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "21.4 Update Person Note",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Updated Note\",\n  \"content\": \"Updated content\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/notes/{{noteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "notes",
+                "{{noteId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "21.5 Delete Person Note",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/people/{{personId}}/notes/{{noteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "people",
+                "{{personId}}",
+                "notes",
+                "{{noteId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "22. Departments Analytics",
+      "item": [
+        {
+          "name": "22.1 Get All Departments Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments?page=1&limit=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.2 Get Department Details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.3 Get Department Assets",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}/assets?page=1&limit=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}",
+                "assets"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.4 Get Department Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}/audit-logs?page=1&limit=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.5 Get Department Issues",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}/issues?page=1&limit=10&search=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}",
+                "issues"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.6 Get Department Asset Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}/assets/{{assetId}}/audit-logs?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}",
+                "assets",
+                "{{assetId}}",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.7 Get Department Asset Issues",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/departments/{{departmentId}}/assets/{{assetId}}/issues?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "departments",
+                "{{departmentId}}",
+                "assets",
+                "{{assetId}}",
+                "issues"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "23. Assets - Issues Management",
+      "item": [
+        {
+          "name": "23.1 Create Asset Issue",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Equipment malfunction\",\n  \"description\": \"AC unit not cooling properly\",\n  \"severity\": \"high\",\n  \"assetId\": {{assetId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/issues",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "issues"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "23.2 Get All Asset Issues",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/issues?page=1&limit=10&status=",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "issues"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "23.3 Get Issue Details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/issues/{{issueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "issues",
+                "{{issueId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "23.4 Update Issue",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Updated issue\",\n  \"status\": \"in_progress\",\n  \"severity\": \"medium\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/issues/{{issueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "issues",
+                "{{issueId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "23.5 Delete Issue",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/{{organizationId}}/sites/{{siteId}}/assets/issues/{{issueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                "{{organizationId}}",
+                "sites",
+                "{{siteId}}",
+                "assets",
+                "issues",
+                "{{issueId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "24. Location - Reference Data",
+      "item": [
+        {
+          "name": "22.1 Get All Countries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/location/countries",
+              "host": ["{{baseUrl}}"],
+              "path": ["location", "countries"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.2 Get States by Country",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/location/states?countryCode=US",
+              "host": ["{{baseUrl}}"],
+              "path": ["location", "states"],
+              "query": [
+                {
+                  "key": "countryCode",
+                  "value": "US"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22.3 Get Cities by State",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/location/cities?countryCode=US&stateCode=CA",
+              "host": ["{{baseUrl}}"],
+              "path": ["location", "cities"],
+              "query": [
+                {
+                  "key": "countryCode",
+                  "value": "US"
+                },
+                {
+                  "key": "stateCode",
+                  "value": "CA"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
@@ -2398,6 +3300,26 @@
     },
     {
       "key": "documentId",
+      "value": "1"
+    },
+    {
+      "key": "personId",
+      "value": "1"
+    },
+    {
+      "key": "taskId",
+      "value": "1"
+    },
+    {
+      "key": "noteId",
+      "value": "1"
+    },
+    {
+      "key": "invitationId",
+      "value": "1"
+    },
+    {
+      "key": "issueId",
       "value": "1"
     }
   ]

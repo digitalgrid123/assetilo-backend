@@ -12,6 +12,8 @@ import { OrganizationModule } from './organization/organization.module';
 import { LocationModule } from './location/location.module';
 import { GlobalAttributesModule } from './global-attributes/global-attributes.module';
 import { AssetModule } from './asset/asset.module';
+import { DepartmentModule } from './departments/department.module';
+import { PeopleModule } from './people/people.module';
 
 @Module({
   imports: [
@@ -40,6 +42,8 @@ import { AssetModule } from './asset/asset.module';
     LocationModule,
     GlobalAttributesModule,
     AssetModule,
+    DepartmentModule,
+    PeopleModule,
   ],
   controllers: [AppController],
   providers: [AppService],

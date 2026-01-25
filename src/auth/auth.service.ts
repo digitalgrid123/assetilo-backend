@@ -287,12 +287,22 @@ export class AuthService {
         throw new UnauthorizedException('Email not provided by Google');
       }
 
+      // First, try to find by googleId (existing user with Google account)
       let user = await this.userRepository.findOne({
-        where: [{ email }, { googleId }],
+        where: { googleId },
         relations: ['organizations'],
       });
 
       if (!user) {
+        // No existing Google account, check if email exists
+        user = await this.userRepository.findOne({
+          where: { email },
+          relations: ['organizations'],
+        });
+      }
+
+      if (!user) {
+        // New user - use Google's email and name
         user = this.userRepository.create({
           email,
           googleId,
@@ -304,9 +314,18 @@ export class AuthService {
           organizations: [],
         });
       } else {
+        // Existing user - preserve their custom email and name
         user.googleId = googleId;
-        user.name = name || user.name;
-        user.profilePicture = picture || user.profilePicture;
+        // Keep existing email, only use Google's if not set (new field)
+        if (!user.email) {
+          user.email = email;
+        }
+        // Keep existing name, only use Google's if not set
+        user.name = user.name || name || undefined;
+        // Update profile picture from Google if provided
+        if (picture) {
+          user.profilePicture = picture;
+        }
         user.isVerified = true;
 
         if (!user.organizations) {

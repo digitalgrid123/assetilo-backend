@@ -33,6 +33,11 @@ import {
   UpdateMaintenanceDto,
 } from './dto/maintenance.dto';
 import { CreateAssetUpdateDto } from './dto/asset-update.dto';
+import {
+  AssetIssueFilterDto,
+  CreateAssetIssueDto,
+  UpdateAssetIssueDto,
+} from './dto/asset-issue.dto';
 
 interface AuthRequest {
   user: {
@@ -55,6 +60,63 @@ export class AssetController {
     }
 
     return userId;
+  }
+
+  // Asset Issues Endpoints
+  @Post('issues')
+  async createAssetIssue(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Body() createIssueDto: CreateAssetIssueDto,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.createAssetIssue(userId, siteId, createIssueDto);
+  }
+
+  @Get('issues')
+  async getAssetIssues(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query() filterDto: AssetIssueFilterDto,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAssetIssues(userId, siteId, filterDto);
+  }
+
+  @Get('issues/:issueId')
+  async getAssetIssueDetails(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Param('issueId', ParseIntPipe) issueId: number,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAssetIssueDetails(userId, siteId, issueId);
+  }
+
+  @Put('issues/:issueId')
+  async updateAssetIssue(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Param('issueId', ParseIntPipe) issueId: number,
+    @Body() updateIssueDto: UpdateAssetIssueDto,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.updateAssetIssue(
+      userId,
+      siteId,
+      issueId,
+      updateIssueDto,
+    );
+  }
+
+  @Delete('issues/:issueId')
+  async deleteAssetIssue(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Param('issueId', ParseIntPipe) issueId: number,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.deleteAssetIssue(userId, siteId, issueId);
   }
 
   @Post()
@@ -305,6 +367,7 @@ export class AssetController {
     @Param('assetId', ParseIntPipe) assetId: number,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
+    @Query('search') search?: string,
   ) {
     const userId = this.getUserId(req);
     return this.assetService.getAssetDocuments(
@@ -313,6 +376,7 @@ export class AssetController {
       assetId,
       page || 1,
       limit || 10,
+      search,
     );
   }
 
@@ -351,6 +415,44 @@ export class AssetController {
       limit || 10,
       search,
       actionType,
+    );
+  }
+
+  @Get('audit-logs/all')
+  async getAllAuditLogs(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('search') search?: string,
+    @Query('actionType') actionType?: AuditActionType,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAllAuditLogs(
+      userId,
+      siteId,
+      page || 1,
+      limit || 10,
+      search,
+      actionType,
+    );
+  }
+
+  @Get('updates/all')
+  async getAllAssetUpdates(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('search') search?: string,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAllAssetUpdates(
+      userId,
+      siteId,
+      page || 1,
+      limit || 10,
+      search,
     );
   }
 }

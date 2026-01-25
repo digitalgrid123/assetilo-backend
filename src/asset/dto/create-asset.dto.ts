@@ -3,10 +3,10 @@ import {
   IsOptional,
   IsNumber,
   IsDate,
-  Min,
-  Max,
   IsBoolean,
   ValidateNested,
+  Min,
+  Max,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { MaintenanceScheduleConfigDto } from './maintenance.dto';
@@ -21,7 +21,7 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  imagePath?: string;
+  assetImage?: string; // Changed from imagePath to match entity
 
   @IsOptional()
   @IsString()
@@ -35,14 +35,14 @@ export class CreateAssetDto {
   @IsOptional()
   @IsNumber()
   @Transform(({ value }) =>
-    value !== null && value !== undefined ? Number(value) : undefined,
+    value !== null && value !== undefined ? Number(value) : null,
   )
-  purchasePrice?: number;
+  purchaseCost?: number; // Changed from purchasePrice to match entity
 
   @IsOptional()
   @IsNumber()
   @Transform(({ value }) =>
-    value !== null && value !== undefined ? Number(value) : undefined,
+    value !== null && value !== undefined ? Number(value) : null,
   )
   currentValue?: number;
 
@@ -60,12 +60,12 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  serialNo?: string;
+  serialNumber?: string; // Changed from serialNo to match entity
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  warrantyExpiryDate?: Date;
+  warrantyExpiry?: Date; // Changed from warrantyExpiryDate to match entity
 
   @IsOptional()
   @IsNumber()
