@@ -17,6 +17,7 @@ import { Criticality } from '../global-attributes/entities/criticality.entity';
 import { Category } from '../global-attributes/entities/category.entity';
 import { Department } from '../global-attributes/entities/department.entity';
 import { HealthStatus } from '../global-attributes/entities/health-status.entity';
+import { AssetIssue } from './entities/asset-issue.entity';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { HealthStatus } from '../global-attributes/entities/health-status.entity
       Criticality,
       Category,
       Department,
+      AssetIssue,
     ]),
   ],
   controllers: [AssetController],

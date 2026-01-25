@@ -10,7 +10,6 @@ import {
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { MaintenanceScheduleConfigDto } from './maintenance.dto';
-
 export class UpdateAssetDto {
   @IsOptional()
   @IsString()
@@ -18,11 +17,11 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  assetTagId?: string; // Added: matches incoming payload
+  assetTagId?: string;
 
   @IsOptional()
   @IsString()
-  imagePath?: string;
+  assetImage?: string; // Changed from imagePath
 
   @IsOptional()
   @IsString()
@@ -36,14 +35,14 @@ export class UpdateAssetDto {
   @IsOptional()
   @IsNumber()
   @Transform(({ value }) =>
-    value !== null && value !== undefined ? Number(value) : undefined,
+    value !== null && value !== undefined ? Number(value) : null,
   )
-  purchasePrice?: number; // Changed from purchaseCost to match payload
+  purchaseCost?: number; // Changed from purchasePrice
 
   @IsOptional()
   @IsNumber()
   @Transform(({ value }) =>
-    value !== null && value !== undefined ? Number(value) : undefined,
+    value !== null && value !== undefined ? Number(value) : null,
   )
   currentValue?: number;
 
@@ -61,12 +60,12 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  serialNo?: string; // Changed from serialNumber to match payload
+  serialNumber?: string; // Changed from serialNo
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  warrantyExpiryDate?: Date; // Changed from warrantyExpiry to match payload
+  warrantyExpiry?: Date; // Changed from warrantyExpiryDate
 
   @IsOptional()
   @IsNumber()

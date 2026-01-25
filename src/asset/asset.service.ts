@@ -38,6 +38,12 @@ import {
   UpdateMaintainedByDto,
 } from './dto/asset-document.dto';
 import { CreateAssetUpdateDto } from './dto/asset-update.dto';
+import { AssetIssue, IssueStatus } from './entities/asset-issue.entity';
+import {
+  AssetIssueFilterDto,
+  CreateAssetIssueDto,
+  UpdateAssetIssueDto,
+} from './dto/asset-issue.dto';
 
 @Injectable()
 export class AssetService {
@@ -56,6 +62,8 @@ export class AssetService {
     private siteMemberRepository: Repository<SiteMember>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(AssetIssue)
+    private assetIssueRepository: Repository<AssetIssue>,
   ) {}
 
   private addDays(date: Date, days: number): Date {
@@ -512,19 +520,26 @@ export class AssetService {
       throw new NotFoundException('Site not found');
     }
 
+    // Helper function to safely convert to number
+    const toNumber = (value: any): number | null => {
+      if (value === null || value === undefined) return null;
+      const num = Number(value);
+      return isNaN(num) ? null : num;
+    };
+
     const assetData: Partial<Asset> = {
       name: createAssetDto.name,
-      assetTagId: createAssetDto.assetTagId || null, // Can be same as other assets
-      assetImage: createAssetDto.imagePath || null,
+      assetTagId: createAssetDto.assetTagId || null,
+      assetImage: createAssetDto.assetImage || null, // Fixed: was imagePath
       description: createAssetDto.description || null,
       purchaseDate: createAssetDto.purchaseDate || null,
-      purchaseCost: createAssetDto.purchasePrice || null,
-      currentValue: createAssetDto.currentValue || null,
+      purchaseCost: toNumber(createAssetDto.purchaseCost), // Fixed: was purchasePrice
+      currentValue: toNumber(createAssetDto.currentValue), // ✅ CRITICAL FIX
       purchasedFrom: createAssetDto.purchasedFrom || null,
       brand: createAssetDto.brand || null,
       model: createAssetDto.model || null,
-      serialNumber: createAssetDto.serialNo || null,
-      warrantyExpiry: createAssetDto.warrantyExpiryDate || null,
+      serialNumber: createAssetDto.serialNumber || null, // Fixed: was serialNo
+      warrantyExpiry: createAssetDto.warrantyExpiry || null, // Fixed: was warrantyExpiryDate
       locationId: createAssetDto.locationId || null,
       complianceStatusId: createAssetDto.complianceStatusId || null,
       healthStatusId: createAssetDto.healthStatusId || null,
@@ -758,13 +773,19 @@ export class AssetService {
       throw new NotFoundException('Asset not found');
     }
 
+    const toNumber = (value: any): number | null => {
+      if (value === null || value === undefined) return null;
+      const num = Number(value);
+      return isNaN(num) ? null : num;
+    };
+
     const oldValues: string[] = [];
     const newValues: string[] = [];
 
     Object.keys(updateAssetDto).forEach((key) => {
       const value = updateAssetDto[key as keyof UpdateAssetDto];
 
-      // Skip null/undefined values and skip maintenanceScheduleConfig here (handle separately)
+      // Skip null/undefined values and skip maintenanceScheduleConfig here
       if (
         value === undefined ||
         value === null ||
@@ -774,10 +795,23 @@ export class AssetService {
       }
 
       const assetKey = this.mapDtoKeyToAssetKey(key);
+      let oldValue: string | number | null = asset[assetKey as keyof Asset] as
+        | string
+        | number
+        | null;
+      let newValue: string | number | null = value as string | number | null;
 
-      const oldValue = asset[assetKey as keyof Asset];
+      // Convert numeric fields
+      if (
+        ['purchaseCost', 'currentValue', 'failureProbability'].includes(
+          assetKey,
+        )
+      ) {
+        oldValue = toNumber(oldValue);
+        newValue = toNumber(newValue);
+      }
 
-      if (JSON.stringify(oldValue) !== JSON.stringify(value)) {
+      if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
         const oldValueStr =
           oldValue !== null && oldValue !== undefined
             ? typeof oldValue === 'object'
@@ -785,19 +819,22 @@ export class AssetService {
               : String(oldValue)
             : 'null';
         const newValueStr =
-          typeof value === 'object' ? JSON.stringify(value) : String(value);
+          typeof newValue === 'object'
+            ? JSON.stringify(newValue)
+            : String(newValue);
 
         oldValues.push(`${key}: ${oldValueStr}`);
         newValues.push(`${key}: ${newValueStr}`);
 
-        (asset[assetKey as keyof Asset] as any) = value;
+        if (assetKey in asset) {
+          (asset[assetKey as keyof Asset] as unknown) = newValue;
+        }
       }
     });
 
     // Handle maintenanceScheduleConfig separately
     if (updateAssetDto.maintenanceScheduleConfig !== undefined) {
       if (updateAssetDto.maintenanceScheduleConfig === null) {
-        // Explicitly clearing the schedule
         const oldSchedule = asset.maintenanceScheduleConfig;
         asset.maintenanceScheduleConfig = null;
         asset.maintenanceScheduleFrequency = null;
@@ -812,7 +849,6 @@ export class AssetService {
         );
         newValues.push('maintenanceScheduleConfig: null');
       } else {
-        // Setting or updating the schedule
         const oldSchedule = asset.maintenanceScheduleConfig;
         const newSchedule = {
           frequency: updateAssetDto.maintenanceScheduleConfig.frequency,
@@ -824,13 +860,11 @@ export class AssetService {
             updateAssetDto.maintenanceScheduleConfig.excludeWeekends || false,
         };
 
-        // Only update if actually changed
         if (JSON.stringify(oldSchedule) !== JSON.stringify(newSchedule)) {
           asset.maintenanceScheduleConfig = newSchedule;
           asset.maintenanceScheduleFrequency =
             updateAssetDto.maintenanceScheduleConfig.frequency;
 
-          // Recalculate dates based on new schedule
           asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
           asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
           asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
@@ -844,11 +878,6 @@ export class AssetService {
             `maintenanceScheduleConfig: ${JSON.stringify(newSchedule)}`,
           );
         }
-      }
-    } else {
-      // If maintenanceUpToDate is being updated separately, recalculate status
-      if (asset.nextMaintenanceDate) {
-        asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
       }
     }
 
@@ -874,9 +903,11 @@ export class AssetService {
 
   private mapDtoKeyToAssetKey(dtoKey: string): string {
     const mapping: { [key: string]: string } = {
+      assetImage: 'assetImage',
       imagePath: 'assetImage',
       purchaseCost: 'purchaseCost',
       purchasePrice: 'purchaseCost',
+      currentValue: 'currentValue',
       serialNo: 'serialNumber',
       serialNumber: 'serialNumber',
       warrantyExpiry: 'warrantyExpiry',
@@ -1502,6 +1533,7 @@ export class AssetService {
     assetId: number,
     page: number = 1,
     limit: number = 10,
+    search?: string, // Add search parameter
   ) {
     await this.canRead(userId, siteId);
 
@@ -1519,13 +1551,28 @@ export class AssetService {
 
     const skip = (page - 1) * limit;
 
-    const [documents, total] = await this.assetDocumentRepository.findAndCount({
-      where: { assetId },
-      relations: ['uploader'],
-      order: { createdAt: 'DESC' },
-      skip,
-      take: limit,
-    });
+    // Build query with search capability
+    let query = this.assetDocumentRepository
+      .createQueryBuilder('document')
+      .leftJoinAndSelect('document.uploader', 'uploader')
+      .where('document.assetId = :assetId', { assetId });
+
+    // Add search filter if provided
+    if (search) {
+      query = query.andWhere(
+        '(LOWER(document.name) LIKE LOWER(:search) OR ' +
+          'LOWER(document.url) LIKE LOWER(:search) OR ' +
+          'LOWER(uploader.name) LIKE LOWER(:search) OR ' +
+          'LOWER(uploader.email) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const [documents, total] = await query
+      .orderBy('document.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
 
     const totalPages = Math.ceil(total / limit);
 
@@ -1648,6 +1695,539 @@ export class AssetService {
         hasNextPage: page < totalPages,
         hasPreviousPage: page > 1,
       },
+    };
+  }
+
+  async getAllAuditLogs(
+    userId: number,
+    siteId: number,
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+    actionType?: AuditActionType,
+  ) {
+    // Verify user has access to this site
+    await this.canRead(userId, siteId);
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const skip = (page - 1) * limit;
+
+    let query = this.auditLogRepository
+      .createQueryBuilder('log')
+      .leftJoinAndSelect('log.user', 'user')
+      .leftJoinAndSelect('log.asset', 'asset')
+      .where('asset.siteId = :siteId', { siteId });
+
+    if (actionType) {
+      query = query.andWhere('log.actionType = :actionType', { actionType });
+    }
+
+    if (search) {
+      query = query.andWhere(
+        '(LOWER(log.description) LIKE LOWER(:search) OR ' +
+          'LOWER(log.actionType) LIKE LOWER(:search) OR ' +
+          'LOWER(user.name) LIKE LOWER(:search) OR ' +
+          'LOWER(user.email) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.name) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const [logs, total] = await query
+      .orderBy('log.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} audit log(s)`,
+      logs: logs.map((log) => ({
+        id: log.id,
+        date: log.createdAt,
+        assetId: log.assetId,
+        assetName: log.asset?.name,
+        user: {
+          id: log.user.id,
+          name: log.user.name,
+          email: log.user.email,
+          profilePicture: log.user.profilePicture,
+        },
+        actionType: log.actionType,
+        description: log.description,
+        oldValue: log.oldValue,
+        newValue: log.newValue,
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async getAllAssetUpdates(
+    userId: number,
+    siteId: number,
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+  ) {
+    // Verify user has access to this site
+    await this.canRead(userId, siteId);
+
+    if (page < 1) page = 1;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    const skip = (page - 1) * limit;
+
+    let query = this.assetUpdateRepository
+      .createQueryBuilder('update')
+      .leftJoinAndSelect('update.creator', 'creator')
+      .leftJoinAndSelect('update.asset', 'asset')
+      .where('asset.siteId = :siteId', { siteId });
+
+    if (search) {
+      query = query.andWhere(
+        '(LOWER(update.content) LIKE LOWER(:search) OR ' +
+          'LOWER(creator.name) LIKE LOWER(:search) OR ' +
+          'LOWER(creator.email) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.name) LIKE LOWER(:search))',
+        { search: `%${search}%` },
+      );
+    }
+
+    const [updates, total] = await query
+      .orderBy('update.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} update(s)`,
+      updates: updates.map((update) => ({
+        id: update.id,
+        assetId: update.assetId,
+        assetName: update.asset?.name,
+        content: update.content,
+        createdAt: update.createdAt,
+        creator: {
+          id: update.creator.id,
+          name: update.creator.name,
+          email: update.creator.email,
+        },
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async getAssetIssues(
+    userId: number,
+    siteId: number,
+    filterDto: AssetIssueFilterDto,
+  ) {
+    await this.canRead(userId, siteId);
+
+    const page = filterDto.page || 1;
+    const limit = Math.min(filterDto.limit || 10, 100);
+
+    if (page < 1) {
+      throw new BadRequestException('Page must be greater than 0');
+    }
+
+    const skip = (page - 1) * limit;
+
+    let query = this.assetIssueRepository
+      .createQueryBuilder('issue')
+      .leftJoinAndSelect('issue.asset', 'asset')
+      .leftJoinAndSelect('asset.criticality', 'criticality')
+      .leftJoinAndSelect('asset.department', 'department')
+      .leftJoinAndSelect('asset.location', 'location')
+      .leftJoinAndSelect('asset.maintainedBy', 'maintainedBy') // Add this line
+      .leftJoinAndSelect('issue.reporter', 'reporter')
+      .where('asset.siteId = :siteId', { siteId })
+      .andWhere('issue.isActive = :isActive', { isActive: true });
+
+    if (filterDto.search) {
+      query = query.andWhere(
+        '(LOWER(issue.name) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.name) LIKE LOWER(:search) OR ' +
+          'LOWER(asset.assetTagId) LIKE LOWER(:search))',
+        { search: `%${filterDto.search}%` },
+      );
+    }
+
+    if (filterDto.assetId) {
+      query = query.andWhere('issue.assetId = :assetId', {
+        assetId: filterDto.assetId,
+      });
+    }
+
+    if (filterDto.status) {
+      query = query.andWhere('issue.status = :status', {
+        status: filterDto.status,
+      });
+    }
+
+    if (filterDto.reportedBy) {
+      query = query.andWhere('issue.reportedBy = :reportedBy', {
+        reportedBy: filterDto.reportedBy,
+      });
+    }
+
+    if (filterDto.maintainedBy) {
+      query = query.andWhere('asset.maintainedById = :maintainedBy', {
+        maintainedBy: filterDto.maintainedBy,
+      });
+    }
+
+    if (filterDto.criticalityId) {
+      query = query.andWhere('asset.criticalityId = :criticalityId', {
+        criticalityId: filterDto.criticalityId,
+      });
+    }
+
+    if (filterDto.departmentId) {
+      query = query.andWhere('asset.departmentId = :departmentId', {
+        departmentId: filterDto.departmentId,
+      });
+    }
+
+    if (filterDto.locationId) {
+      query = query.andWhere('asset.locationId = :locationId', {
+        locationId: filterDto.locationId,
+      });
+    }
+
+    const [issues, total] = await query
+      .orderBy('issue.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const formattedIssues = issues.map((issue) =>
+      this.formatIssueResponse(issue),
+    );
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      message: `Found ${total} issue(s)`,
+      issues: formattedIssues,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }
+
+  async getAssetIssueDetails(userId: number, siteId: number, issueId: number) {
+    await this.canRead(userId, siteId);
+
+    const issue = await this.assetIssueRepository.findOne({
+      where: { id: issueId, isActive: true },
+      relations: [
+        'asset',
+        'asset.criticality',
+        'asset.department',
+        'asset.location',
+        'asset.maintainedBy', // Add this line
+        'reporter',
+        'creator',
+        'updater',
+      ],
+    });
+
+    if (!issue) {
+      throw new NotFoundException('Issue not found');
+    }
+
+    // Verify the asset belongs to the site
+    if (issue.asset.siteId !== siteId) {
+      throw new ForbiddenException('Issue does not belong to this site');
+    }
+
+    return this.formatIssueResponse(issue);
+  }
+
+  async deleteAssetIssue(userId: number, siteId: number, issueId: number) {
+    await this.canDelete(userId, siteId);
+
+    const issue = await this.assetIssueRepository.findOne({
+      where: { id: issueId, isActive: true },
+      relations: ['asset'],
+    });
+
+    if (!issue) {
+      throw new NotFoundException('Issue not found');
+    }
+
+    // Verify the asset belongs to the site
+    if (issue.asset.siteId !== siteId) {
+      throw new ForbiddenException('Issue does not belong to this site');
+    }
+
+    issue.isActive = false;
+    issue.updatedBy = userId;
+    await this.assetIssueRepository.save(issue);
+
+    await this.createAuditLog(
+      issue.assetId,
+      AuditActionType.ASSET_UPDATED,
+      userId,
+      `Issue "${issue.name}" deleted`,
+    );
+
+    return { message: 'Issue deleted successfully' };
+  }
+  async createAssetIssue(
+    userId: number,
+    siteId: number,
+    createIssueDto: CreateAssetIssueDto,
+  ) {
+    await this.canCreate(userId, siteId);
+
+    // Verify asset exists and belongs to the site
+    const asset = await this.assetRepository.findOne({
+      where: { id: createIssueDto.assetId, siteId, isActive: true },
+    });
+
+    if (!asset) {
+      throw new NotFoundException('Asset not found');
+    }
+
+    // Verify reporter exists
+    const reporter = await this.userRepository.findOne({
+      where: { id: createIssueDto.reportedBy },
+    });
+
+    if (!reporter) {
+      throw new NotFoundException('Reporter user not found');
+    }
+
+    // Verify maintainer if provided
+    if (createIssueDto.maintainedBy) {
+      const maintainer = await this.userRepository.findOne({
+        where: { id: createIssueDto.maintainedBy },
+      });
+
+      if (!maintainer) {
+        throw new NotFoundException('Maintainer user not found');
+      }
+    }
+
+    const issue = this.assetIssueRepository.create({
+      name: createIssueDto.name,
+      assetId: createIssueDto.assetId,
+      reportedBy: createIssueDto.reportedBy,
+      reportedDate: createIssueDto.reportedDate,
+      description: createIssueDto.description || null,
+      imagePaths: createIssueDto.imagePaths || null, // Store array of file paths
+      maintainedBy: createIssueDto.maintainedBy || null,
+      status: createIssueDto.status || IssueStatus.REPORTED,
+      createdBy: userId,
+    });
+
+    await this.assetIssueRepository.save(issue);
+
+    // Create audit log
+    await this.createAuditLog(
+      asset.id,
+      AuditActionType.ASSET_UPDATED,
+      userId,
+      `Issue "${issue.name}" reported`,
+    );
+
+    const fullIssue = await this.assetIssueRepository.findOne({
+      where: { id: issue.id },
+      relations: [
+        'asset',
+        'asset.criticality',
+        'asset.department',
+        'asset.location',
+        'reporter',
+        'maintainer',
+        'creator',
+      ],
+    });
+
+    return {
+      message: 'Issue created successfully',
+      issue: this.formatIssueResponse(fullIssue!),
+    };
+  }
+
+  async updateAssetIssue(
+    userId: number,
+    siteId: number,
+    issueId: number,
+    updateIssueDto: UpdateAssetIssueDto,
+  ) {
+    await this.canUpdate(userId, siteId);
+
+    const issue = await this.assetIssueRepository.findOne({
+      where: { id: issueId, isActive: true },
+      relations: ['asset'],
+    });
+
+    if (!issue) {
+      throw new NotFoundException('Issue not found');
+    }
+
+    // Verify the asset belongs to the site
+    if (issue.asset.siteId !== siteId) {
+      throw new ForbiddenException('Issue does not belong to this site');
+    }
+
+    const oldValues: string[] = [];
+    const newValues: string[] = [];
+
+    // Track changes
+    if (
+      updateIssueDto.name !== undefined &&
+      updateIssueDto.name !== issue.name
+    ) {
+      oldValues.push(`name: ${issue.name}`);
+      newValues.push(`name: ${updateIssueDto.name}`);
+      issue.name = updateIssueDto.name;
+    }
+
+    if (updateIssueDto.description !== undefined) {
+      oldValues.push(`description: ${issue.description || 'null'}`);
+      newValues.push(`description: ${updateIssueDto.description || 'null'}`);
+      issue.description = updateIssueDto.description || null;
+    }
+
+    if (updateIssueDto.imagePaths !== undefined) {
+      oldValues.push(`imagePaths: ${JSON.stringify(issue.imagePaths || [])}`);
+      newValues.push(
+        `imagePaths: ${JSON.stringify(updateIssueDto.imagePaths || [])}`,
+      );
+      issue.imagePaths = updateIssueDto.imagePaths || null;
+    }
+
+    if (updateIssueDto.reportedDate !== undefined) {
+      oldValues.push(`reportedDate: ${issue.reportedDate.toISOString()}`);
+      newValues.push(
+        `reportedDate: ${new Date(updateIssueDto.reportedDate).toISOString()}`,
+      );
+      issue.reportedDate = new Date(updateIssueDto.reportedDate);
+    }
+
+    if (
+      updateIssueDto.reportedBy !== undefined &&
+      updateIssueDto.reportedBy !== issue.reportedBy
+    ) {
+      const reporter = await this.userRepository.findOne({
+        where: { id: updateIssueDto.reportedBy },
+      });
+      if (!reporter) {
+        throw new NotFoundException('Reporter user not found');
+      }
+      oldValues.push(`reportedBy: ${issue.reportedBy}`);
+      newValues.push(`reportedBy: ${updateIssueDto.reportedBy}`);
+      issue.reportedBy = updateIssueDto.reportedBy;
+    }
+
+    if (updateIssueDto.maintainedBy !== undefined) {
+      if (updateIssueDto.maintainedBy !== null) {
+        const maintainer = await this.userRepository.findOne({
+          where: { id: updateIssueDto.maintainedBy },
+        });
+        if (!maintainer) {
+          throw new NotFoundException('Maintainer user not found');
+        }
+      }
+      oldValues.push(`maintainedBy: ${issue.maintainedBy || 'null'}`);
+      newValues.push(`maintainedBy: ${updateIssueDto.maintainedBy || 'null'}`);
+      issue.maintainedBy = updateIssueDto.maintainedBy || null;
+    }
+
+    if (
+      updateIssueDto.status !== undefined &&
+      updateIssueDto.status !== issue.status
+    ) {
+      oldValues.push(`status: ${issue.status}`);
+      newValues.push(`status: ${updateIssueDto.status}`);
+      issue.status = updateIssueDto.status;
+    }
+
+    issue.updatedBy = userId;
+    await this.assetIssueRepository.save(issue);
+
+    if (oldValues.length > 0) {
+      await this.createAuditLog(
+        issue.assetId,
+        AuditActionType.ASSET_UPDATED,
+        userId,
+        `Issue "${issue.name}" updated`,
+        oldValues.join(', '),
+        newValues.join(', '),
+      );
+    }
+
+    return {
+      message: 'Issue updated successfully',
+      issue: await this.getAssetIssueDetails(userId, siteId, issueId),
+    };
+  }
+
+  // Updated helper method to format issue response
+  private formatIssueResponse(issue: AssetIssue) {
+    return {
+      id: issue.id,
+      name: issue.name,
+      description: issue.description,
+      imagePaths: issue.imagePaths || [], // Return array of image paths
+      reportedDate: issue.reportedDate,
+      status: issue.status,
+      asset: {
+        id: issue.asset.id,
+        name: issue.asset.name,
+        assetTagId: issue.asset.assetTagId,
+        criticality: issue.asset.criticality,
+        department: issue.asset.department,
+        location: issue.asset.location,
+        maintainedBy: issue.asset.maintainedBy
+          ? {
+              id: issue.asset.maintainedBy.id,
+              name: issue.asset.maintainedBy.name,
+              email: issue.asset.maintainedBy.email,
+              profilePicture: issue.asset.maintainedBy.profilePicture,
+            }
+          : null,
+      },
+      reporter: issue.reporter
+        ? {
+            id: issue.reporter.id,
+            name: issue.reporter.name,
+            email: issue.reporter.email,
+            profilePicture: issue.reporter.profilePicture,
+          }
+        : null,
+      createdAt: issue.createdAt,
+      updatedAt: issue.updatedAt,
     };
   }
 }

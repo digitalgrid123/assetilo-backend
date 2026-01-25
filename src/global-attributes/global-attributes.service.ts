@@ -122,7 +122,7 @@ interface UpdateDepartmentDto {
 export interface PaginatedResponse<T> {
   message: string;
   data: T[];
-  pagination: {
+  pagination?: {
     total: number;
     page: number;
     limit: number;
@@ -218,11 +218,11 @@ export class GlobalAttributesService {
     }
   }
 
-  private validatePagination(page: number, limit: number): void {
-    if (page < 1) {
+  private validatePagination(page?: number, limit?: number): void {
+    if (page !== undefined && page < 1) {
       throw new BadRequestException('Page must be greater than 0');
     }
-    if (limit < 1 || limit > 100) {
+    if (limit !== undefined && (limit < 1 || limit > 100)) {
       throw new BadRequestException('Limit must be between 1 and 100');
     }
   }
@@ -230,10 +230,19 @@ export class GlobalAttributesService {
   private createPaginatedResponse<T>(
     data: T[],
     total: number,
-    page: number,
-    limit: number,
+    page: number | undefined,
+    limit: number | undefined,
     message: string,
   ): PaginatedResponse<T> {
+    // If pagination is not provided, return all data without pagination info
+    if (page === undefined || limit === undefined) {
+      return {
+        message,
+        data,
+      };
+    }
+
+    // Otherwise, return with pagination info
     const totalPages = Math.ceil(total / limit);
     return {
       message,
@@ -389,13 +398,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const locations = await this.locationRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        locations,
+        locations.length,
+        undefined,
+        undefined,
+        `Found ${locations.length} location(s)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [locations, total] = await this.locationRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -541,13 +566,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const statuses = await this.complianceStatusRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        statuses,
+        statuses.length,
+        undefined,
+        undefined,
+        `Found ${statuses.length} compliance status(es)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [statuses, total] =
       await this.complianceStatusRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -701,13 +742,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const healthStatuses = await this.healthStatusRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        healthStatuses,
+        healthStatuses.length,
+        undefined,
+        undefined,
+        `Found ${healthStatuses.length} health status(es)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [healthStatuses, total] =
       await this.healthStatusRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -854,13 +911,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const states = await this.assetStateRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        states,
+        states.length,
+        undefined,
+        undefined,
+        `Found ${states.length} asset state(s)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [states, total] = await this.assetStateRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -1001,13 +1074,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const criticalities = await this.criticalityRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { level: 'ASC' },
+      });
 
+      return this.createPaginatedResponse(
+        criticalities,
+        criticalities.length,
+        undefined,
+        undefined,
+        `Found ${criticalities.length} criticality(ies)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [criticalities, total] =
       await this.criticalityRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1154,13 +1243,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const categories = await this.categoryRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        categories,
+        categories.length,
+        undefined,
+        undefined,
+        `Found ${categories.length} category(ies)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [categories, total] = await this.categoryRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -1300,13 +1405,29 @@ export class GlobalAttributesService {
   ) {
     await this.checkUserRole(userId, siteId);
 
-    const page = paginationDto.page || 1;
-    const limit = paginationDto.limit || 10;
+    const page = paginationDto.page;
+    const limit = paginationDto.limit;
+    const searchWhere = this.buildSearchWhere(paginationDto.search);
 
     this.validatePagination(page, limit);
 
-    const searchWhere = this.buildSearchWhere(paginationDto.search);
+    // If pagination is not provided, fetch all records
+    if (page === undefined || limit === undefined) {
+      const departments = await this.departmentRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      });
 
+      return this.createPaginatedResponse(
+        departments,
+        departments.length,
+        undefined,
+        undefined,
+        `Found ${departments.length} department(s)`,
+      );
+    }
+
+    // Otherwise, apply pagination
     const [departments, total] = await this.departmentRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },

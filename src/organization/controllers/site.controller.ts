@@ -11,7 +11,6 @@ import {
   ParseIntPipe,
   Query,
   DefaultValuePipe,
-  Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { SiteService, UserRoleData } from '../services/site.service';
@@ -51,6 +50,7 @@ export class SiteController {
     @Request() req: JwtRequest,
     @Param('organizationId', ParseIntPipe) organizationId: number,
     @Query() paginationQuery: PaginationQueryDto,
+    @Query('fields') fields?: string,
   ) {
     return this.siteService.getSitesByOrganization(
       req.user.id,
@@ -58,50 +58,38 @@ export class SiteController {
       paginationQuery.page,
       paginationQuery.limit,
       paginationQuery.search,
+      fields,
     );
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Get(':organizationId/sites/:siteId')
-  async getSiteDetails(
-    @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-  ) {
-    return this.siteService.getSiteDetails(req.user.id, siteId);
-  }
+  // ✅ SPECIFIC ROUTES FIRST (before :siteId catch-all)
 
+  /**
+   * Get current user's role in a site
+   * Route: GET /organizations/{orgId}/sites/{siteId}/my-role
+   */
   @UseGuards(JwtAuthGuard)
-  @Put(':organizationId/sites/:siteId')
-  async updateSite(
+  @Get(':organizationId/sites/:siteId/my-role')
+  async getMyRole(
     @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
     @Param('siteId', ParseIntPipe) siteId: number,
-    @Body() updateSiteDto: UpdateSiteDto,
-  ) {
-    return this.siteService.updateSite(req.user.id, siteId, updateSiteDto);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Delete(':organizationId/sites/:siteId')
-  async deleteSite(
-    @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-  ) {
-    return this.siteService.deleteSite(req.user.id, siteId);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Post(':organizationId/sites/:siteId/invite')
-  async inviteUsers(
-    @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-    @Body() inviteUsersDto: InviteUsersDto,
-  ) {
-    return this.siteService.inviteUsersToSite(
-      req.user.id,
+  ): Promise<{
+    message: string;
+    role: UserRoleData | null;
+  }> {
+    const userId = req.user.id;
+    const role = await this.siteService.getCurrentUserRoleInSite(
+      userId,
       siteId,
-      inviteUsersDto,
     );
+    return {
+      message: 'User role retrieved successfully',
+      role,
+    };
   }
+
+  // ✅ THEN add other specific routes
 
   @UseGuards(JwtAuthGuard)
   @Get(':organizationId/sites/:siteId/members')
@@ -123,6 +111,52 @@ export class SiteController {
       status,
       search,
       role,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':organizationId/sites/:siteId')
+  async getSiteDetails(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('siteId', ParseIntPipe) siteId: number,
+  ) {
+    return this.siteService.getSiteDetails(req.user.id, siteId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Put(':organizationId/sites/:siteId')
+  async updateSite(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Body() updateSiteDto: UpdateSiteDto,
+  ) {
+    return this.siteService.updateSite(req.user.id, siteId, updateSiteDto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':organizationId/sites/:siteId')
+  async deleteSite(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('siteId', ParseIntPipe) siteId: number,
+  ) {
+    return this.siteService.deleteSite(req.user.id, siteId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post(':organizationId/sites/:siteId/invite')
+  async inviteUsers(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Body() inviteUsersDto: InviteUsersDto,
+  ) {
+    return this.siteService.inviteUsersToSite(
+      req.user.id,
+      siteId,
+      inviteUsersDto,
     );
   }
 
@@ -156,6 +190,7 @@ export class SiteController {
   @Put(':organizationId/sites/:siteId/members/:memberId/role')
   async updateMemberRole(
     @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('memberId', ParseIntPipe) memberId: number,
     @Body() updateRoleDto: UpdateMemberRoleDto,
@@ -172,6 +207,7 @@ export class SiteController {
   @Put(':organizationId/sites/:siteId/members/:memberId/status')
   async updateMemberStatus(
     @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('memberId', ParseIntPipe) memberId: number,
     @Body() updateStatusDto: UpdateMemberStatusDto,
@@ -187,31 +223,21 @@ export class SiteController {
 
 /**
  * ✅ INVITATION CONTROLLER
- * Handles invitation endpoints with organization tracking
+ * Handles invitation endpoints (token-based)
  * - Get invitation details (public)
  * - Verify invitation for user (protected)
- * - Accept invitation (protected) - ✅ Adds user to organization
+ * - Accept invitation (protected)
  * - Reject invitation (protected)
  */
 @Controller('invite')
 export class InvitationController {
   constructor(private readonly siteService: SiteService) {}
 
-  /**
-   * Get invitation details by token
-   * Public endpoint - no auth required
-   * Returns: Invitation info with site, organization, and inviter details
-   */
   @Get(':token')
   async getInvitationByToken(@Param('token') token: string) {
     return this.siteService.getInvitationByToken(token);
   }
 
-  /**
-   * Verify invitation for logged-in user
-   * Checks if user email matches invitation email
-   * Protected endpoint - requires JWT
-   */
   @UseGuards(JwtAuthGuard)
   @Get(':token/verify')
   async verifyInvitationForUser(
@@ -221,14 +247,6 @@ export class InvitationController {
     return this.siteService.verifyInvitationForUser(token, req.user.id);
   }
 
-  /**
-   * Accept invitation by token
-   * ✅ AUTOMATICALLY:
-   * - Adds user to organization
-   * - Sets SiteMember status to ACTIVE
-   * - Clears invitation token
-   * Protected endpoint - requires JWT
-   */
   @UseGuards(JwtAuthGuard)
   @Post(':token/accept')
   async acceptInvitationByToken(
@@ -238,12 +256,6 @@ export class InvitationController {
     return this.siteService.acceptInvitationByToken(token, req.user.id);
   }
 
-  /**
-   * Reject invitation by token
-   * Sets invitation status to REJECTED
-   * Sends notification to inviter
-   * Protected endpoint - requires JWT
-   */
   @UseGuards(JwtAuthGuard)
   @Post(':token/reject')
   async rejectInvitationByToken(
@@ -251,24 +263,5 @@ export class InvitationController {
     @Param('token') token: string,
   ) {
     return this.siteService.rejectInvitationByToken(token, req.user.id);
-  }
-
-  @Get(':siteId/my-role')
-  async getMyRole(
-    @Param('siteId') siteId: number,
-    @Req() request: JwtRequest,
-  ): Promise<{
-    message: string;
-    role: UserRoleData | null;
-  }> {
-    const userId = request.user.id;
-    const role = await this.siteService.getCurrentUserRoleInSite(
-      userId,
-      siteId,
-    );
-    return {
-      message: 'User role retrieved successfully',
-      role,
-    };
   }
 }
