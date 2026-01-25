@@ -66,6 +66,12 @@ export class AssetService {
     private assetIssueRepository: Repository<AssetIssue>,
   ) {}
 
+  private getUTCDate(date: Date): Date {
+    return new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+    );
+  }
+
   private addDays(date: Date, days: number): Date {
     const result = new Date(date);
     result.setDate(result.getDate() + days);
@@ -90,17 +96,16 @@ export class AssetService {
   ): Date | null {
     if (!customDays || customDays.length === 0) return null;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = this.getUTCDate(new Date());
 
     for (let i = 0; i < 365; i++) {
       const date = new Date(startDate);
       date.setDate(date.getDate() + i);
-      date.setHours(0, 0, 0, 0);
+      const utcDate = this.getUTCDate(date);
 
-      if (customDays.includes(date.getDay())) {
-        if (date >= today) {
-          return date;
+      if (customDays.includes(utcDate.getDay())) {
+        if (utcDate >= today) {
+          return utcDate;
         }
       }
     }
@@ -117,11 +122,10 @@ export class AssetService {
     }
 
     const config = asset.maintenanceScheduleConfig;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
-    const startDate = new Date(config.startDate);
-    startDate.setHours(0, 0, 0, 0);
+    // ✅ Use UTC dates to avoid timezone issues
+    const startDate = this.getUTCDate(new Date(config.startDate));
+    const today = this.getUTCDate(new Date());
 
     // If start date is in the future, return start date as next maintenance
     if (startDate > today) {
@@ -133,35 +137,30 @@ export class AssetService {
 
     switch (config.frequency) {
       case MaintenanceScheduleFrequency.DAILY:
-        // Find next day after today
         while (nextDate <= today) {
           nextDate = this.addDays(nextDate, 1);
         }
         return nextDate;
 
       case MaintenanceScheduleFrequency.WEEKLY:
-        // Find next week after today
         while (nextDate <= today) {
           nextDate = this.addDays(nextDate, 7);
         }
         return nextDate;
 
       case MaintenanceScheduleFrequency.MONTHLY:
-        // Find next month after today
         while (nextDate <= today) {
           nextDate = this.addMonths(nextDate, 1);
         }
         return nextDate;
 
       case MaintenanceScheduleFrequency.QUARTERLY:
-        // Find next quarter after today
         while (nextDate <= today) {
           nextDate = this.addMonths(nextDate, 3);
         }
         return nextDate;
 
       case MaintenanceScheduleFrequency.YEARLY:
-        // Find next year after today
         while (nextDate <= today) {
           nextDate = this.addYears(nextDate, 1);
         }
@@ -189,14 +188,13 @@ export class AssetService {
     }
 
     const config = asset.maintenanceScheduleConfig;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
-    const startDate = new Date(config.startDate);
-    startDate.setHours(0, 0, 0, 0);
+    // ✅ Use UTC dates to avoid timezone issues
+    const startDate = this.getUTCDate(new Date(config.startDate));
+    const today = this.getUTCDate(new Date());
 
-    // If start date is in the future or today, no maintenance has occurred yet
-    if (startDate >= today) {
+    // If start date is in the future, no maintenance has occurred yet
+    if (startDate > today) {
       return null;
     }
 
@@ -205,35 +203,30 @@ export class AssetService {
 
     switch (config.frequency) {
       case MaintenanceScheduleFrequency.DAILY:
-        // Find last day on or before today
         while (this.addDays(lastDate, 1) <= today) {
           lastDate = this.addDays(lastDate, 1);
         }
         return lastDate;
 
       case MaintenanceScheduleFrequency.WEEKLY:
-        // Find last week on or before today
         while (this.addDays(lastDate, 7) <= today) {
           lastDate = this.addDays(lastDate, 7);
         }
         return lastDate;
 
       case MaintenanceScheduleFrequency.MONTHLY:
-        // Find last month on or before today
         while (this.addMonths(lastDate, 1) <= today) {
           lastDate = this.addMonths(lastDate, 1);
         }
         return lastDate;
 
       case MaintenanceScheduleFrequency.QUARTERLY:
-        // Find last quarter on or before today
         while (this.addMonths(lastDate, 3) <= today) {
           lastDate = this.addMonths(lastDate, 3);
         }
         return lastDate;
 
       case MaintenanceScheduleFrequency.YEARLY:
-        // Find last year on or before today
         while (this.addYears(lastDate, 1) <= today) {
           lastDate = this.addYears(lastDate, 1);
         }
@@ -258,24 +251,22 @@ export class AssetService {
   ): Date | null {
     if (!customDays || customDays.length === 0) return null;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
+    const today = this.getUTCDate(new Date());
     let lastDate: Date | null = null;
 
     // Check up to 365 days in the past from today
     for (let i = 0; i <= 365; i++) {
       const date = new Date(today);
       date.setDate(date.getDate() - i);
-      date.setHours(0, 0, 0, 0);
+      const utcDate = this.getUTCDate(date);
 
       // Only consider dates on or after start date
-      if (date < startDate) {
+      if (utcDate < startDate) {
         break;
       }
 
-      if (customDays.includes(date.getDay())) {
-        lastDate = date;
+      if (customDays.includes(utcDate.getDay())) {
+        lastDate = utcDate;
         break;
       }
     }
@@ -288,11 +279,11 @@ export class AssetService {
       return true;
     }
 
-    const nextMaintenanceDate = new Date(asset.nextMaintenanceDate);
-    const today = new Date();
-
-    today.setHours(0, 0, 0, 0);
-    nextMaintenanceDate.setHours(0, 0, 0, 0);
+    // ✅ Use UTC dates
+    const nextMaintenanceDate = this.getUTCDate(
+      new Date(asset.nextMaintenanceDate),
+    );
+    const today = this.getUTCDate(new Date());
 
     return nextMaintenanceDate >= today;
   }

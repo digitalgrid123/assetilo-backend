@@ -469,12 +469,35 @@ export class PeopleService {
     page?: number,
     limit?: number,
     search?: string,
-    fields?: string[],
-  ) {
+    fields?: string,
+  ): Promise<{
+    message: string;
+    assets: Asset[] | Record<string, unknown>[];
+    pagination?: {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+      hasNextPage: boolean;
+      hasPreviousPage: boolean;
+    };
+  }> {
     await this.canRead(userId, siteId);
+
+    const isPaginated = page !== undefined || limit !== undefined;
+
+    if (isPaginated && page && page < 1) {
+      throw new BadRequestException('Page must be greater than 0');
+    }
+
+    // Parse fields if provided
+    const selectedFields = fields
+      ? fields.split(',').map((f) => f.trim().toLowerCase())
+      : null;
 
     let query = this.assetRepository
       .createQueryBuilder('asset')
+      .leftJoinAndSelect('asset.assignedTo', 'assignedTo')
       .leftJoinAndSelect('asset.department', 'department')
       .leftJoinAndSelect('asset.location', 'location')
       .leftJoinAndSelect('asset.healthStatus', 'healthStatus')
@@ -495,81 +518,61 @@ export class PeopleService {
 
     query = query.orderBy('asset.createdAt', 'DESC');
 
-    // If pagination is provided, apply it
-    if (page && limit) {
-      if (page < 1) {
-        throw new BadRequestException('Page must be greater than 0');
-      }
+    let assets: Asset[];
+    let total: number;
 
-      const validLimit = Math.min(limit, 100);
-      const skip = (page - 1) * validLimit;
+    if (isPaginated) {
+      const currentPage = page || 1;
+      const validLimit = Math.min(limit || 10, 100);
+      const skip = (currentPage - 1) * validLimit;
 
-      const [assets, total] = await query
+      [assets, total] = await query
         .skip(skip)
         .take(validLimit)
         .getManyAndCount();
 
       const totalPages = Math.ceil(total / validLimit);
 
-      // Filter assets by fields if provided
-      const filteredAssets = this.filterAssetsByFields(assets, fields);
-
       return {
         message: `Found ${total} asset(s) assigned to person`,
-        assets: filteredAssets,
+        assets: selectedFields
+          ? this.filterFields(assets, selectedFields)
+          : assets,
         pagination: {
-          page,
+          page: currentPage,
           limit: validLimit,
           total,
           totalPages,
-          hasNextPage: page < totalPages,
-          hasPreviousPage: page > 1,
+          hasNextPage: currentPage < totalPages,
+          hasPreviousPage: currentPage > 1,
         },
       };
     }
 
-    // If no pagination, return all assets without pagination object
-    const assets = await query.getMany();
-
-    // Filter assets by fields if provided
-    const filteredAssets = this.filterAssetsByFields(assets, fields);
+    // Return all assets without pagination
+    assets = await query.getMany();
 
     return {
       message: `Found ${assets.length} asset(s) assigned to person`,
-      assets: filteredAssets,
+      assets: selectedFields
+        ? this.filterFields(assets, selectedFields)
+        : assets,
     };
   }
 
-  private filterAssetsByFields(
+  private filterFields(
     assets: Asset[],
-    fields?: string[],
+    selectedFields: string[],
   ): Record<string, unknown>[] {
-    if (!fields || fields.length === 0) {
-      return assets.map((asset) => this.assetToObject(asset));
-    }
-
     return assets.map((asset) => {
-      const filteredAsset: Record<string, unknown> = {};
-      fields.forEach((field) => {
-        const key = field as keyof Asset;
-        if (key in asset) {
-          filteredAsset[field] = asset[key];
+      const filtered: Record<string, unknown> = {};
+      selectedFields.forEach((field) => {
+        if (field in asset) {
+          filtered[field] = asset[field as keyof Asset];
         }
       });
-      return filteredAsset;
+      return filtered;
     });
-  }
-
-  private assetToObject(asset: Asset): Record<string, unknown> {
-    return {
-      id: asset.id,
-      name: asset.name,
-      assetTagId: asset.assetTagId,
-      description: asset.description,
-      isActive: asset.isActive,
-      createdAt: asset.createdAt,
-      updatedAt: asset.updatedAt,
-    };
   }
 
   async getPersonTasks(
