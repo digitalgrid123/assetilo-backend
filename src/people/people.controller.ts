@@ -82,7 +82,6 @@ export class PeopleController {
     @Query('fields') fields?: string,
   ) {
     const userId = this.getUserId(req);
-    const fieldArray = fields ? fields.split(',') : undefined;
     return await this.peopleService.getPersonAssets(
       siteId,
       personId,
@@ -90,7 +89,7 @@ export class PeopleController {
       page,
       limit,
       search,
-      fieldArray,
+      fields,
     );
   }
 
