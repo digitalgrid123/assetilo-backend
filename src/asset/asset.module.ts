@@ -18,6 +18,7 @@ import { Category } from '../global-attributes/entities/category.entity';
 import { Department } from '../global-attributes/entities/department.entity';
 import { HealthStatus } from '../global-attributes/entities/health-status.entity';
 import { AssetIssue } from './entities/asset-issue.entity';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { AssetIssue } from './entities/asset-issue.entity';
       Department,
       AssetIssue,
     ]),
+    CacheModule, // ✅ Make sure this is present
   ],
   controllers: [AssetController],
   providers: [AssetService],

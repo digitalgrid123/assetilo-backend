@@ -11,6 +11,7 @@ import { PersonActivityLog } from './entities/person-activity-log.entity';
 import { PersonNote } from './entities/person-note.entity';
 import { Department } from '../global-attributes/entities/department.entity';
 import { PeoplePermissionsGuard } from './guards/people-permissions.guard';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { PeoplePermissionsGuard } from './guards/people-permissions.guard';
       PersonNote,
       Department,
     ]),
+    CacheModule,
   ],
   controllers: [PeopleController],
   providers: [PeopleService, PeoplePermissionsGuard],

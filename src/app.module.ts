@@ -14,6 +14,8 @@ import { GlobalAttributesModule } from './global-attributes/global-attributes.mo
 import { AssetModule } from './asset/asset.module';
 import { DepartmentModule } from './departments/department.module';
 import { PeopleModule } from './people/people.module';
+import { CacheModule } from './cache/cache.module';
+import { InsightModule } from './insight/insight.module';
 
 @Module({
   imports: [
@@ -35,6 +37,7 @@ import { PeopleModule } from './people/people.module';
       rootPath: join(__dirname, '..', 'uploads'),
       serveRoot: '/uploads',
     }),
+    InsightModule,
     AuthModule,
     EmailModule,
     UploadModule,
@@ -44,6 +47,7 @@ import { PeopleModule } from './people/people.module';
     AssetModule,
     DepartmentModule,
     PeopleModule,
+    CacheModule,
   ],
   controllers: [AppController],
   providers: [AppService],

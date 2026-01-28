@@ -6,8 +6,8 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
+import { createHash } from 'crypto';
 import { Department } from '../global-attributes/entities/department.entity';
-
 import { Site } from '../organization/entities/site.entity';
 import {
   SiteMember,
@@ -20,57 +20,66 @@ import {
   AssetAuditLog,
   AuditActionType,
 } from '../asset/entities/asset-audit-log.entity';
+import { CacheService } from '../cache/cache.service';
+import {
+  DepartmentAssetIssuesResponse,
+  DepartmentAssetsResponse,
+  DepartmentAuditLogsResponse,
+  DepartmentDetailResponse,
+  DepartmentIssuesResponse,
+  DepartmentSummary,
+  DepartmentSummaryListResponse,
+} from './types/department-response.types';
 
-export interface DepartmentSummary {
-  id: number;
-  name: string;
-  systemCode: string;
-  healthStatus: {
-    name: string;
-    color: string | null;
-  } | null;
-  totalAssets: number;
-  totalValue: number;
-  complianceStatus: {
-    name: string;
-    description: string | null;
-  } | null;
-  openIssues: number;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface DepartmentDetailResponse {
-  department: {
-    id: number;
-    name: string;
-    systemCode: string;
-    description: string | null;
-    siteId: number;
-    organizationId: number;
-    createdAt: Date;
-    updatedAt: Date;
-  };
-  analytics: {
-    totalAssets: number;
-    totalValue: number;
-    healthStatusBreakdown: Array<{
-      healthStatus: string;
-      color: string | null;
-      count: number;
-    }>;
-    complianceStatusBreakdown: Array<{
-      complianceStatus: string;
-      count: number;
-    }>;
-    openIssues: number;
-    resolvedIssues: number;
-    assetsByState: Array<{
-      state: string;
-      count: number;
-    }>;
-  };
-}
+// ✅ Cache key constants
+const DEPT_CACHE_KEYS = {
+  DEPT_SUMMARY: (
+    siteId: number,
+    page?: number | string,
+    limit?: number | string,
+    searchHash?: string,
+  ) =>
+    `dept:summary:${siteId}:${page || '*'}:${limit || '*'}:${searchHash || '*'}`,
+  DEPT_DETAILS: (deptId: number, siteId: number) =>
+    `dept:${deptId}:site:${siteId}:details`,
+  DEPT_ASSETS: (
+    deptId: number,
+    page?: number | string,
+    limit?: number | string,
+    searchHash?: string,
+  ) =>
+    `dept:${deptId}:assets:${page || '*'}:${limit || '*'}:${searchHash || '*'}`,
+  DEPT_ASSET_AUDIT: (
+    deptId: number,
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `dept:${deptId}:asset:${assetId}:audit:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  DEPT_ASSET_ISSUES: (
+    deptId: number,
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `dept:${deptId}:asset:${assetId}:issues:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  DEPT_AUDIT: (
+    deptId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `dept:${deptId}:audit:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  DEPT_ISSUES: (
+    deptId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `dept:${deptId}:issues:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+};
 
 @Injectable()
 export class DepartmentService {
@@ -81,13 +90,30 @@ export class DepartmentService {
     private assetRepository: Repository<Asset>,
     @InjectRepository(AssetIssue)
     private assetIssueRepository: Repository<AssetIssue>,
-    @InjectRepository(AssetAuditLog) // Add this injection
+    @InjectRepository(AssetAuditLog)
     private auditLogRepository: Repository<AssetAuditLog>,
     @InjectRepository(Site)
     private siteRepository: Repository<Site>,
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
+    private cacheService: CacheService,
   ) {}
+
+  // ✅ OPTIMIZED: Invalidate department caches
+  private async invalidateDepartmentCaches(
+    departmentId: number,
+    siteId: number,
+  ): Promise<void> {
+    const promises = [
+      this.cacheService.del(DEPT_CACHE_KEYS.DEPT_DETAILS(departmentId, siteId)),
+      this.cacheService.delPattern(`dept:${departmentId}:assets:*`),
+      this.cacheService.delPattern(`dept:${departmentId}:asset:*`),
+      this.cacheService.delPattern(`dept:${departmentId}:audit:*`),
+      this.cacheService.delPattern(`dept:${departmentId}:issues:*`),
+      this.cacheService.delPattern(`dept:summary:${siteId}:*`),
+    ];
+    await Promise.all(promises);
+  }
 
   private async checkUserRole(
     userId: number,
@@ -135,7 +161,7 @@ export class DepartmentService {
     page: number = 1,
     limit: number = 10,
     search?: string,
-  ) {
+  ): Promise<DepartmentSummaryListResponse> {
     await this.canRead(userId, siteId);
 
     if (page < 1) {
@@ -143,6 +169,19 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with search hash
+    const searchHash = search
+      ? createHash('md5').update(search).digest('hex')
+      : 'none';
+    const cacheKey = `dept:summary:${siteId}:${page}:${validLimit}:${searchHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentSummaryListResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.departmentRepository
@@ -170,7 +209,7 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response: DepartmentSummaryListResponse = {
       message: `Found ${total} department(s)`,
       departments: summaryData,
       pagination: {
@@ -182,6 +221,11 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 10 minutes
+    await this.cacheService.set(cacheKey, response, 600);
+
+    return response;
   }
 
   /**
@@ -193,6 +237,14 @@ export class DepartmentService {
     departmentId: number,
   ): Promise<DepartmentDetailResponse> {
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Check cache
+    const cacheKey = DEPT_CACHE_KEYS.DEPT_DETAILS(departmentId, siteId);
+    const cached =
+      await this.cacheService.get<DepartmentDetailResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     const department = await this.departmentRepository.findOne({
       where: { id: departmentId, siteId, isActive: true },
@@ -290,7 +342,7 @@ export class DepartmentService {
       (issue) => issue.status === IssueStatus.RESOLVED,
     ).length;
 
-    return {
+    const response: DepartmentDetailResponse = {
       department: {
         id: department.id,
         name: department.name,
@@ -311,6 +363,11 @@ export class DepartmentService {
         assetsByState,
       },
     };
+
+    // ✅ Cache for 10 minutes
+    await this.cacheService.set(cacheKey, response, 600);
+
+    return response;
   }
 
   /**
@@ -323,7 +380,7 @@ export class DepartmentService {
     page: number = 1,
     limit: number = 10,
     search?: string,
-  ) {
+  ): Promise<DepartmentAssetsResponse> {
     await this.canRead(userId, siteId);
 
     const department = await this.departmentRepository.findOne({
@@ -339,6 +396,19 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with search hash
+    const searchHash = search
+      ? createHash('md5').update(search).digest('hex')
+      : 'none';
+    const cacheKey = `dept:${departmentId}:assets:${page}:${validLimit}:${searchHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentAssetsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.assetRepository
@@ -370,12 +440,12 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    // Format response to remove redundant ID fields (same as AssetService)
+    // Format response to remove redundant ID fields
     const formattedAssets = assets.map((asset) =>
       this.formatAssetResponse(asset),
     );
 
-    return {
+    const response: DepartmentAssetsResponse = {
       message: `Found ${total} asset(s) in department`,
       department: {
         id: department.id,
@@ -392,6 +462,11 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   /**
@@ -568,7 +643,7 @@ export class DepartmentService {
     limit: number = 10,
     search?: string,
     actionType?: AuditActionType,
-  ) {
+  ): Promise<DepartmentAuditLogsResponse> {
     await this.canRead(userId, siteId);
 
     // Verify department exists
@@ -599,6 +674,19 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = createHash('md5')
+      .update([search || '', actionType || ''].join(':'))
+      .digest('hex');
+    const cacheKey = `dept:${departmentId}:asset:${assetId}:audit:${page}:${validLimit}:${filterHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentAuditLogsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.auditLogRepository
@@ -629,31 +717,26 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response: DepartmentAuditLogsResponse = {
       message: `Found ${total} audit log(s) for asset`,
       department: {
         id: department.id,
         name: department.name,
         systemCode: department.systemCode,
       },
-      asset: {
-        id: asset.id,
-        name: asset.name,
-        assetTagId: asset.assetTagId,
-      },
       logs: logs.map((log) => ({
         id: log.id,
         date: log.createdAt,
         assetId: log.assetId,
-        assetName: log.asset?.name,
+        assetName: log.asset?.name || '',
         user: {
           id: log.user.id,
-          name: log.user.name,
+          name: log.user.name || '',
           email: log.user.email,
-          profilePicture: log.user.profilePicture,
+          profilePicture: log.user.profilePicture || null,
         },
         actionType: log.actionType,
-        description: log.description,
+        description: log.description || '',
         oldValue: log.oldValue,
         newValue: log.newValue,
       })),
@@ -666,6 +749,11 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   /**
@@ -680,7 +768,7 @@ export class DepartmentService {
     limit: number = 10,
     search?: string,
     status?: IssueStatus,
-  ) {
+  ): Promise<DepartmentAssetIssuesResponse> {
     await this.canRead(userId, siteId);
 
     // Verify department exists
@@ -711,6 +799,19 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = createHash('md5')
+      .update([search || '', status || ''].join(':'))
+      .digest('hex');
+    const cacheKey = `dept:${departmentId}:asset:${assetId}:issues:${page}:${validLimit}:${filterHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentAssetIssuesResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.assetIssueRepository
@@ -743,7 +844,7 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response: DepartmentAssetIssuesResponse = {
       message: `Found ${total} issue(s) for asset`,
       department: {
         id: department.id,
@@ -753,7 +854,7 @@ export class DepartmentService {
       asset: {
         id: asset.id,
         name: asset.name,
-        assetTagId: asset.assetTagId,
+        assetTagId: asset.assetTagId || null,
       },
       issues: issues.map((issue) => ({
         id: issue.id,
@@ -765,24 +866,24 @@ export class DepartmentService {
         asset: {
           id: issue.asset.id,
           name: issue.asset.name,
-          assetTagId: issue.asset.assetTagId,
+          assetTagId: issue.asset.assetTagId || null,
           criticality: issue.asset.criticality,
           location: issue.asset.location,
           maintainedBy: issue.asset.maintainedBy
             ? {
                 id: issue.asset.maintainedBy.id,
-                name: issue.asset.maintainedBy.name,
+                name: issue.asset.maintainedBy.name || '',
                 email: issue.asset.maintainedBy.email,
-                profilePicture: issue.asset.maintainedBy.profilePicture,
+                profilePicture: issue.asset.maintainedBy.profilePicture || null,
               }
             : null,
         },
         reporter: issue.reporter
           ? {
               id: issue.reporter.id,
-              name: issue.reporter.name,
+              name: issue.reporter.name || '',
               email: issue.reporter.email,
-              profilePicture: issue.reporter.profilePicture,
+              profilePicture: issue.reporter.profilePicture || null,
             }
           : null,
         createdAt: issue.createdAt,
@@ -797,6 +898,11 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getDepartmentAuditLogs(
@@ -807,7 +913,7 @@ export class DepartmentService {
     limit: number = 10,
     search?: string,
     actionType?: AuditActionType,
-  ) {
+  ): Promise<DepartmentAuditLogsResponse> {
     await this.canRead(userId, siteId);
 
     // Verify department exists
@@ -824,7 +930,6 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
-    const skip = (page - 1) * validLimit;
 
     // Get all asset IDs in this department
     const assets = await this.assetRepository.find({
@@ -855,6 +960,20 @@ export class DepartmentService {
       };
     }
 
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = createHash('md5')
+      .update([search || '', actionType || ''].join(':'))
+      .digest('hex');
+    const cacheKey = `dept:${departmentId}:audit:${page}:${validLimit}:${filterHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentAuditLogsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const skip = (page - 1) * validLimit;
+
     let query = this.auditLogRepository
       .createQueryBuilder('log')
       .leftJoinAndSelect('log.user', 'user')
@@ -884,7 +1003,7 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response: DepartmentAuditLogsResponse = {
       message: `Found ${total} audit log(s) in department`,
       department: {
         id: department.id,
@@ -895,15 +1014,15 @@ export class DepartmentService {
         id: log.id,
         date: log.createdAt,
         assetId: log.assetId,
-        assetName: log.asset?.name,
+        assetName: log.asset?.name || '',
         user: {
           id: log.user.id,
-          name: log.user.name,
+          name: log.user.name || '',
           email: log.user.email,
-          profilePicture: log.user.profilePicture,
+          profilePicture: log.user.profilePicture || null,
         },
         actionType: log.actionType,
-        description: log.description,
+        description: log.description || '',
         oldValue: log.oldValue,
         newValue: log.newValue,
       })),
@@ -916,6 +1035,11 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   /**
@@ -929,7 +1053,7 @@ export class DepartmentService {
     limit: number = 10,
     search?: string,
     status?: IssueStatus,
-  ) {
+  ): Promise<DepartmentIssuesResponse> {
     await this.canRead(userId, siteId);
 
     // Verify department exists
@@ -946,7 +1070,6 @@ export class DepartmentService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
-    const skip = (page - 1) * validLimit;
 
     // Get all asset IDs in this department
     const assets = await this.assetRepository.find({
@@ -976,6 +1099,20 @@ export class DepartmentService {
         },
       };
     }
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = createHash('md5')
+      .update([search || '', status || ''].join(':'))
+      .digest('hex');
+    const cacheKey = `dept:${departmentId}:issues:${page}:${validLimit}:${filterHash}`;
+
+    const cached =
+      await this.cacheService.get<DepartmentIssuesResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const skip = (page - 1) * validLimit;
 
     let query = this.assetIssueRepository
       .createQueryBuilder('issue')
@@ -1008,7 +1145,7 @@ export class DepartmentService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response: DepartmentIssuesResponse = {
       message: `Found ${total} issue(s) in department`,
       department: {
         id: department.id,
@@ -1025,24 +1162,24 @@ export class DepartmentService {
         asset: {
           id: issue.asset.id,
           name: issue.asset.name,
-          assetTagId: issue.asset.assetTagId,
+          assetTagId: issue.asset.assetTagId || null,
           criticality: issue.asset.criticality,
           location: issue.asset.location,
           maintainedBy: issue.asset.maintainedBy
             ? {
                 id: issue.asset.maintainedBy.id,
-                name: issue.asset.maintainedBy.name,
+                name: issue.asset.maintainedBy.name || '',
                 email: issue.asset.maintainedBy.email,
-                profilePicture: issue.asset.maintainedBy.profilePicture,
+                profilePicture: issue.asset.maintainedBy.profilePicture || null,
               }
             : null,
         },
         reporter: issue.reporter
           ? {
               id: issue.reporter.id,
-              name: issue.reporter.name,
+              name: issue.reporter.name || '',
               email: issue.reporter.email,
-              profilePicture: issue.reporter.profilePicture,
+              profilePicture: issue.reporter.profilePicture || null,
             }
           : null,
         createdAt: issue.createdAt,
@@ -1057,5 +1194,10 @@ export class DepartmentService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 }

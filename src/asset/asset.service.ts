@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { createHash } from 'crypto';
 import { Asset, MaintenanceScheduleFrequency } from './entities/asset.entity';
 import { AssetUpdate } from './entities/asset-update.entity';
 import {
@@ -44,6 +45,78 @@ import {
   CreateAssetIssueDto,
   UpdateAssetIssueDto,
 } from './dto/asset-issue.dto';
+import { CacheService } from '../cache/cache.service';
+import {
+  AssetDocumentsResponse,
+  AssetIssuesResponse,
+  AssetListResponse,
+  AssetUpdatesResponse,
+  AuditLogsResponse,
+  SiteAuditLogsResponse,
+  SiteUpdatesResponse,
+} from './types/asset-response.types';
+
+// ✅ Cache key constants for Asset Service
+const ASSET_CACHE_KEYS = {
+  ASSET: (assetId: number) => `asset:${assetId}`,
+  ASSET_LIST: (
+    siteId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `asset:list:${siteId}:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  SITE_ASSETS: (siteId: number) => `site:${siteId}:assets`,
+  USER_SITE_ROLE: (userId: number, siteId: number) =>
+    `user:${userId}:site:${siteId}:role`,
+  ASSET_DETAILS: (assetId: number, siteId: number) =>
+    `asset:${assetId}:site:${siteId}:details`,
+  SITE: (siteId: number) => `site:${siteId}`,
+  ASSET_ISSUES: (
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+  ) => `asset:${assetId}:issues:${page || '*'}:${limit || '*'}`,
+  SITE_ISSUES: (
+    siteId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `site:${siteId}:issues:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  ASSET_DOCUMENTS: (
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+    search?: string,
+  ) =>
+    `asset:${assetId}:documents:${page || '*'}:${limit || '*'}:${search || '*'}`,
+  ASSET_UPDATES: (
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+  ) => `asset:${assetId}:updates:${page || '*'}:${limit || '*'}`,
+  SITE_UPDATES: (
+    siteId: number,
+    page?: number | string,
+    limit?: number | string,
+    search?: string,
+  ) => `site:${siteId}:updates:${page || '*'}:${limit || '*'}:${search || '*'}`,
+  ASSET_AUDIT: (
+    assetId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `asset:${assetId}:audit:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  SITE_AUDIT: (
+    siteId: number,
+    page?: number | string,
+    limit?: number | string,
+    filterHash?: string,
+  ) =>
+    `site:${siteId}:audit:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+};
 
 @Injectable()
 export class AssetService {
@@ -64,7 +137,117 @@ export class AssetService {
     private userRepository: Repository<User>,
     @InjectRepository(AssetIssue)
     private assetIssueRepository: Repository<AssetIssue>,
+    private cacheService: CacheService,
   ) {}
+
+  // ✅ OPTIMIZED: Invalidate asset-related caches
+  private async invalidateAssetCaches(
+    assetId: number,
+    siteId: number,
+  ): Promise<void> {
+    const promises = [
+      this.cacheService.del(ASSET_CACHE_KEYS.ASSET(assetId)),
+      this.cacheService.del(ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId)),
+      this.cacheService.delPattern(`asset:list:${siteId}:*`),
+      this.cacheService.delPattern(`site:${siteId}:assets`),
+      this.cacheService.delPattern(`asset:${assetId}:issues:*`),
+      this.cacheService.delPattern(`asset:${assetId}:documents:*`),
+      this.cacheService.delPattern(`asset:${assetId}:updates:*`),
+      this.cacheService.delPattern(`asset:${assetId}:audit:*`),
+    ];
+
+    await Promise.all(promises);
+  }
+
+  // ✅ OPTIMIZED: Invalidate site-level caches
+  private async invalidateSiteCaches(siteId: number): Promise<void> {
+    const promises = [
+      this.cacheService.delPattern(`asset:list:${siteId}:*`),
+      this.cacheService.delPattern(`site:${siteId}:assets`),
+      this.cacheService.delPattern(`site:${siteId}:issues:*`),
+      this.cacheService.delPattern(`site:${siteId}:updates:*`),
+      this.cacheService.delPattern(`site:${siteId}:audit:*`),
+    ];
+
+    await Promise.all(promises);
+  }
+
+  // ✅ OPTIMIZED: Cache user role lookup (5 min TTL)
+  private async checkUserRole(
+    userId: number,
+    siteId: number,
+  ): Promise<SiteMemberRole> {
+    const cacheKey = ASSET_CACHE_KEYS.USER_SITE_ROLE(userId, siteId);
+
+    // Check cache first
+    const cached = await this.cacheService.get<SiteMemberRole>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      relations: ['organization'],
+    });
+
+    if (!site) {
+      throw new NotFoundException('Site not found');
+    }
+
+    // Check if user is organization owner (SUPERADMIN)
+    if (site.organization.createdBy === userId) {
+      await this.cacheService.set(cacheKey, SiteMemberRole.SUPERADMIN, 300);
+      return SiteMemberRole.SUPERADMIN;
+    }
+
+    // Check if user is an ACTIVE member of this site
+    const member = await this.siteMemberRepository.findOne({
+      where: {
+        siteId,
+        userId,
+        status: InvitationStatus.ACTIVE,
+      },
+    });
+
+    if (!member) {
+      throw new ForbiddenException('User is not a member of this site');
+    }
+
+    // Cache the role for 5 minutes
+    await this.cacheService.set(cacheKey, member.role, 300);
+
+    return member.role;
+  }
+
+  private async canCreate(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
+  }
+
+  private async canUpdate(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
+  }
+
+  private async canDelete(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
+      role,
+    );
+  }
+
+  private async canRead(userId: number, siteId: number): Promise<boolean> {
+    await this.checkUserRole(userId, siteId);
+    return true;
+  }
 
   private getUTCDate(date: Date): Date {
     return new Date(
@@ -122,17 +305,13 @@ export class AssetService {
     }
 
     const config = asset.maintenanceScheduleConfig;
-
-    // ✅ Use UTC dates to avoid timezone issues
     const startDate = this.getUTCDate(new Date(config.startDate));
     const today = this.getUTCDate(new Date());
 
-    // If start date is in the future, return start date as next maintenance
     if (startDate > today) {
       return startDate;
     }
 
-    // Calculate how many periods have passed since start date
     let nextDate = new Date(startDate);
 
     switch (config.frequency) {
@@ -188,17 +367,13 @@ export class AssetService {
     }
 
     const config = asset.maintenanceScheduleConfig;
-
-    // ✅ Use UTC dates to avoid timezone issues
     const startDate = this.getUTCDate(new Date(config.startDate));
     const today = this.getUTCDate(new Date());
 
-    // If start date is in the future, no maintenance has occurred yet
     if (startDate > today) {
       return null;
     }
 
-    // Calculate the last occurrence before or on today
     let lastDate = new Date(startDate);
 
     switch (config.frequency) {
@@ -254,13 +429,11 @@ export class AssetService {
     const today = this.getUTCDate(new Date());
     let lastDate: Date | null = null;
 
-    // Check up to 365 days in the past from today
     for (let i = 0; i <= 365; i++) {
       const date = new Date(today);
       date.setDate(date.getDate() - i);
       const utcDate = this.getUTCDate(date);
 
-      // Only consider dates on or after start date
       if (utcDate < startDate) {
         break;
       }
@@ -279,77 +452,12 @@ export class AssetService {
       return true;
     }
 
-    // ✅ Use UTC dates
     const nextMaintenanceDate = this.getUTCDate(
       new Date(asset.nextMaintenanceDate),
     );
     const today = this.getUTCDate(new Date());
 
     return nextMaintenanceDate >= today;
-  }
-
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    // Check if user is organization owner (SUPERADMIN)
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    // Check if user is an ACTIVE member of this site
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE, // ✅ Added this check
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
-  }
-
-  private async canCreate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return [
-      SiteMemberRole.SUPERADMIN,
-      SiteMemberRole.SITE_ADMIN,
-      SiteMemberRole.ASSET_OPERATOR,
-    ].includes(role);
-  }
-
-  private async canUpdate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return [
-      SiteMemberRole.SUPERADMIN,
-      SiteMemberRole.SITE_ADMIN,
-      SiteMemberRole.ASSET_OPERATOR,
-    ].includes(role);
-  }
-
-  private async canDelete(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
-    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
-      role,
-    );
-  }
-
-  private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
-    return true;
   }
 
   private async generateAssetTagId(siteId: number): Promise<string> {
@@ -405,14 +513,11 @@ export class AssetService {
     await this.auditLogRepository.save(auditLog);
   }
 
-  // Helper method to format asset response by removing redundant ID fields
   private formatAssetResponse(
     asset: Asset & { maintenanceUpToDate?: boolean },
   ): Partial<Asset> & { maintenanceUpToDate?: boolean } {
     const formatted: Record<string, any> = { ...asset };
 
-    // When relation object exists (not null), remove ID field and keep object
-    // When relation object is null, remove the null object and keep ID field
     if (formatted.location !== null && formatted.location !== undefined) {
       delete formatted.locationId;
     } else {
@@ -488,7 +593,6 @@ export class AssetService {
       delete formatted.updater;
     }
 
-    // Remove site and organization IDs as they're redundant in the response context
     delete formatted.siteId;
     delete formatted.organizationId;
 
@@ -511,7 +615,6 @@ export class AssetService {
       throw new NotFoundException('Site not found');
     }
 
-    // Helper function to safely convert to number
     const toNumber = (value: any): number | null => {
       if (value === null || value === undefined) return null;
       const num = Number(value);
@@ -521,16 +624,16 @@ export class AssetService {
     const assetData: Partial<Asset> = {
       name: createAssetDto.name,
       assetTagId: createAssetDto.assetTagId || null,
-      assetImage: createAssetDto.assetImage || null, // Fixed: was imagePath
+      assetImage: createAssetDto.assetImage || null,
       description: createAssetDto.description || null,
       purchaseDate: createAssetDto.purchaseDate || null,
-      purchaseCost: toNumber(createAssetDto.purchaseCost), // Fixed: was purchasePrice
-      currentValue: toNumber(createAssetDto.currentValue), // ✅ CRITICAL FIX
+      purchaseCost: toNumber(createAssetDto.purchaseCost),
+      currentValue: toNumber(createAssetDto.currentValue),
       purchasedFrom: createAssetDto.purchasedFrom || null,
       brand: createAssetDto.brand || null,
       model: createAssetDto.model || null,
-      serialNumber: createAssetDto.serialNumber || null, // Fixed: was serialNo
-      warrantyExpiry: createAssetDto.warrantyExpiry || null, // Fixed: was warrantyExpiryDate
+      serialNumber: createAssetDto.serialNumber || null,
+      warrantyExpiry: createAssetDto.warrantyExpiry || null,
       locationId: createAssetDto.locationId || null,
       complianceStatusId: createAssetDto.complianceStatusId || null,
       healthStatusId: createAssetDto.healthStatusId || null,
@@ -557,7 +660,6 @@ export class AssetService {
     const asset = this.assetRepository.create(assetData);
     await this.assetRepository.save(asset);
 
-    // Auto-calculate maintenance dates if schedule exists
     if (asset.maintenanceScheduleConfig) {
       asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
       asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
@@ -571,6 +673,9 @@ export class AssetService {
       userId,
       `Asset "${asset.name}" created`,
     );
+
+    // ✅ Invalidate site caches on creation
+    await this.invalidateSiteCaches(siteId);
 
     const fullAsset = await this.getAssetDetails(userId, siteId, asset.id);
 
@@ -588,6 +693,20 @@ export class AssetService {
 
     if (page < 1) {
       throw new BadRequestException('Page must be greater than 0');
+    }
+
+    // ✅ OPTIMIZED: Generate cache key based on filter parameters
+    const filterHash = this.generateFilterHash(filterDto);
+    const cacheKey = ASSET_CACHE_KEYS.ASSET_LIST(
+      siteId,
+      page,
+      limit,
+      filterHash,
+    );
+
+    const cached = await this.cacheService.get<AssetListResponse>(cacheKey);
+    if (cached) {
+      return cached;
     }
 
     const skip = (page - 1) * limit;
@@ -691,14 +810,13 @@ export class AssetService {
       filteredTotal = filteredAssets.length;
     }
 
-    // Format assets to remove redundant ID fields
     const formattedAssets = filteredAssets.map((asset) =>
       this.formatAssetResponse(asset),
     );
 
     const totalPages = Math.ceil(filteredTotal / limit);
 
-    return {
+    const response = {
       message: `Found ${total} asset(s)`,
       assets: formattedAssets,
       pagination: {
@@ -710,6 +828,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getAssetDetails(
@@ -718,6 +841,15 @@ export class AssetService {
     assetId: number,
   ): Promise<Partial<Asset> & { maintenanceUpToDate?: boolean }> {
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Check cache first
+    const cacheKey = ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId);
+    const cached = await this.cacheService.get<
+      Partial<Asset> & { maintenanceUpToDate?: boolean }
+    >(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     const asset = await this.assetRepository.findOne({
       where: { id: assetId, siteId, isActive: true },
@@ -745,7 +877,12 @@ export class AssetService {
       maintenanceUpToDate: this.calculateMaintenanceUpToDate(asset),
     };
 
-    return this.formatAssetResponse(assetWithMaintenance);
+    const formatted = this.formatAssetResponse(assetWithMaintenance);
+
+    // ✅ Cache for 10 minutes
+    await this.cacheService.set(cacheKey, formatted, 600);
+
+    return formatted;
   }
 
   async updateAsset(
@@ -776,7 +913,6 @@ export class AssetService {
     Object.keys(updateAssetDto).forEach((key) => {
       const value = updateAssetDto[key as keyof UpdateAssetDto];
 
-      // Skip null/undefined values and skip maintenanceScheduleConfig here
       if (
         value === undefined ||
         value === null ||
@@ -792,7 +928,6 @@ export class AssetService {
         | null;
       let newValue: string | number | null = value as string | number | null;
 
-      // Convert numeric fields
       if (
         ['purchaseCost', 'currentValue', 'failureProbability'].includes(
           assetKey,
@@ -823,7 +958,6 @@ export class AssetService {
       }
     });
 
-    // Handle maintenanceScheduleConfig separately
     if (updateAssetDto.maintenanceScheduleConfig !== undefined) {
       if (updateAssetDto.maintenanceScheduleConfig === null) {
         const oldSchedule = asset.maintenanceScheduleConfig;
@@ -886,6 +1020,9 @@ export class AssetService {
       );
     }
 
+    // ✅ Invalidate caches on update
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return {
       message: 'Asset updated successfully',
       asset: await this.getAssetDetails(userId, siteId, assetId),
@@ -929,6 +1066,9 @@ export class AssetService {
     asset.updatedBy = userId;
     await this.assetRepository.save(asset);
 
+    // ✅ Invalidate caches on delete
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return { message: 'Asset deleted successfully' };
   }
 
@@ -953,7 +1093,6 @@ export class AssetService {
     const oldNextDate = asset.nextMaintenanceDate;
     const oldMaintainedBy = asset.maintainedById;
 
-    // Allow manual overrides if provided
     if (updateMaintenanceDto.lastMaintenanceDate !== undefined) {
       asset.lastMaintenanceDate = updateMaintenanceDto.lastMaintenanceDate;
     }
@@ -966,7 +1105,6 @@ export class AssetService {
       asset.maintainedById = updateMaintenanceDto.maintainedById;
     }
 
-    // Recalculate maintenance status based on next maintenance date
     if (asset.nextMaintenanceDate) {
       asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
     }
@@ -992,6 +1130,9 @@ export class AssetService {
         maintainedBy: asset.maintainedById,
       }),
     );
+
+    // ✅ Invalidate caches on maintenance update
+    await this.invalidateAssetCaches(assetId, siteId);
 
     return {
       message: 'Maintenance information updated successfully',
@@ -1027,7 +1168,6 @@ export class AssetService {
       excludeWeekends: scheduleDto.excludeWeekends || false,
     };
 
-    // Auto-calculate both last and next maintenance dates
     asset.lastMaintenanceDate = this.calculateLastMaintenanceDate(asset);
     asset.nextMaintenanceDate = this.calculateNextMaintenanceDate(asset);
     asset.maintenanceUpToDate = this.calculateMaintenanceUpToDate(asset);
@@ -1043,6 +1183,9 @@ export class AssetService {
       JSON.stringify(oldSchedule),
       JSON.stringify(asset.maintenanceScheduleConfig),
     );
+
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
 
     return {
       message: 'Maintenance schedule updated successfully',
@@ -1080,6 +1223,9 @@ export class AssetService {
       oldValue?.toString() || 'null',
       asset.failureProbability.toString(),
     );
+
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
 
     return {
       message: 'Failure probability updated successfully',
@@ -1128,6 +1274,9 @@ export class AssetService {
       updatedAsset.healthStatus?.name || 'null',
     );
 
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return {
       message: 'Health status updated successfully',
       asset: await this.getAssetDetails(userId, siteId, assetId),
@@ -1174,6 +1323,9 @@ export class AssetService {
       oldValue,
       updatedAsset.complianceStatus?.name || 'null',
     );
+
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
 
     return {
       message: 'Compliance status updated successfully',
@@ -1222,6 +1374,9 @@ export class AssetService {
       updatedAsset.criticality?.name || 'null',
     );
 
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return {
       message: 'Criticality updated successfully',
       asset: await this.getAssetDetails(userId, siteId, assetId),
@@ -1268,6 +1423,9 @@ export class AssetService {
       oldValue,
       updatedAsset.assetState?.name || 'null',
     );
+
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
 
     return {
       message: 'Asset state updated successfully',
@@ -1316,6 +1474,9 @@ export class AssetService {
       updatedAsset.assignedTo?.email || 'null',
     );
 
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return {
       message: 'Assigned to updated successfully',
       asset: await this.getAssetDetails(userId, siteId, assetId),
@@ -1363,6 +1524,9 @@ export class AssetService {
       updatedAsset.maintainedBy?.email || 'null',
     );
 
+    // ✅ Invalidate caches
+    await this.invalidateAssetCaches(assetId, siteId);
+
     return {
       message: 'Maintained by updated successfully',
       asset: await this.getAssetDetails(userId, siteId, assetId),
@@ -1393,6 +1557,10 @@ export class AssetService {
 
     await this.assetUpdateRepository.save(update);
 
+    // ✅ Invalidate site update caches
+    await this.cacheService.delPattern(`site:${siteId}:updates:*`);
+    await this.cacheService.delPattern(`asset:${assetId}:updates:*`);
+
     return {
       message: 'Asset update created successfully',
       update: await this.assetUpdateRepository.findOne({
@@ -1410,6 +1578,13 @@ export class AssetService {
     limit: number = 10,
   ) {
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Check cache
+    const cacheKey = ASSET_CACHE_KEYS.ASSET_UPDATES(assetId, page, limit);
+    const cached = await this.cacheService.get<AssetUpdatesResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     const asset = await this.assetRepository.findOne({
       where: { id: assetId, siteId, isActive: true },
@@ -1435,7 +1610,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} update(s)`,
       updates,
       pagination: {
@@ -1447,6 +1622,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async deleteAssetUpdate(
@@ -1474,6 +1654,10 @@ export class AssetService {
     }
 
     await this.assetUpdateRepository.remove(update);
+
+    // ✅ Invalidate caches
+    await this.cacheService.delPattern(`site:${siteId}:updates:*`);
+    await this.cacheService.delPattern(`asset:${assetId}:updates:*`);
 
     return { message: 'Update deleted successfully' };
   }
@@ -1509,6 +1693,9 @@ export class AssetService {
       `Document "${document.name}" added`,
     );
 
+    // ✅ Invalidate document caches
+    await this.cacheService.delPattern(`asset:${assetId}:documents:*`);
+
     return {
       message: 'Document added successfully',
       document: await this.assetDocumentRepository.findOne({
@@ -1524,9 +1711,22 @@ export class AssetService {
     assetId: number,
     page: number = 1,
     limit: number = 10,
-    search?: string, // Add search parameter
+    search?: string,
   ) {
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Check cache
+    const cacheKey = ASSET_CACHE_KEYS.ASSET_DOCUMENTS(
+      assetId,
+      page,
+      limit,
+      search,
+    );
+    const cached =
+      await this.cacheService.get<AssetDocumentsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     const asset = await this.assetRepository.findOne({
       where: { id: assetId, siteId, isActive: true },
@@ -1542,13 +1742,11 @@ export class AssetService {
 
     const skip = (page - 1) * limit;
 
-    // Build query with search capability
     let query = this.assetDocumentRepository
       .createQueryBuilder('document')
       .leftJoinAndSelect('document.uploader', 'uploader')
       .where('document.assetId = :assetId', { assetId });
 
-    // Add search filter if provided
     if (search) {
       query = query.andWhere(
         '(LOWER(document.name) LIKE LOWER(:search) OR ' +
@@ -1567,7 +1765,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} document(s)`,
       documents,
       pagination: {
@@ -1579,6 +1777,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async deleteAssetDocument(
@@ -1607,6 +1810,9 @@ export class AssetService {
       `Document "${documentName}" removed`,
     );
 
+    // ✅ Invalidate document caches
+    await this.cacheService.delPattern(`asset:${assetId}:documents:*`);
+
     return { message: 'Document deleted successfully' };
   }
 
@@ -1620,6 +1826,20 @@ export class AssetService {
     actionType?: AuditActionType,
   ) {
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = this.generateAuditFilterHash(search, actionType);
+    const cacheKey = ASSET_CACHE_KEYS.ASSET_AUDIT(
+      assetId,
+      page,
+      limit,
+      filterHash,
+    );
+
+    const cached = await this.cacheService.get<AuditLogsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     const asset = await this.assetRepository.findOne({
       where: { id: assetId, siteId, isActive: true },
@@ -1662,7 +1882,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} audit log(s)`,
       logs: logs.map((log) => ({
         id: log.id,
@@ -1687,6 +1907,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getAllAuditLogs(
@@ -1697,8 +1922,21 @@ export class AssetService {
     search?: string,
     actionType?: AuditActionType,
   ) {
-    // Verify user has access to this site
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = this.generateAuditFilterHash(search, actionType);
+    const cacheKey = ASSET_CACHE_KEYS.SITE_AUDIT(
+      siteId,
+      page,
+      limit,
+      filterHash,
+    );
+
+    const cached = await this.cacheService.get<SiteAuditLogsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     if (page < 1) page = 1;
     if (limit < 1) limit = 1;
@@ -1735,7 +1973,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} audit log(s)`,
       logs: logs.map((log) => ({
         id: log.id,
@@ -1762,6 +2000,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getAllAssetUpdates(
@@ -1771,8 +2014,14 @@ export class AssetService {
     limit: number = 10,
     search?: string,
   ) {
-    // Verify user has access to this site
     await this.canRead(userId, siteId);
+
+    // ✅ OPTIMIZED: Check cache
+    const cacheKey = ASSET_CACHE_KEYS.SITE_UPDATES(siteId, page, limit, search);
+    const cached = await this.cacheService.get<SiteUpdatesResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     if (page < 1) page = 1;
     if (limit < 1) limit = 1;
@@ -1804,7 +2053,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} update(s)`,
       updates: updates.map((update) => ({
         id: update.id,
@@ -1827,6 +2076,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getAssetIssues(
@@ -1843,6 +2097,20 @@ export class AssetService {
       throw new BadRequestException('Page must be greater than 0');
     }
 
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = this.generateIssueFilterHash(filterDto);
+    const cacheKey = ASSET_CACHE_KEYS.SITE_ISSUES(
+      siteId,
+      page,
+      limit,
+      filterHash,
+    );
+
+    const cached = await this.cacheService.get<AssetIssuesResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * limit;
 
     let query = this.assetIssueRepository
@@ -1851,7 +2119,7 @@ export class AssetService {
       .leftJoinAndSelect('asset.criticality', 'criticality')
       .leftJoinAndSelect('asset.department', 'department')
       .leftJoinAndSelect('asset.location', 'location')
-      .leftJoinAndSelect('asset.maintainedBy', 'maintainedBy') // Add this line
+      .leftJoinAndSelect('asset.maintainedBy', 'maintainedBy')
       .leftJoinAndSelect('issue.reporter', 'reporter')
       .where('asset.siteId = :siteId', { siteId })
       .andWhere('issue.isActive = :isActive', { isActive: true });
@@ -1919,7 +2187,7 @@ export class AssetService {
 
     const totalPages = Math.ceil(total / limit);
 
-    return {
+    const response = {
       message: `Found ${total} issue(s)`,
       issues: formattedIssues,
       pagination: {
@@ -1931,6 +2199,11 @@ export class AssetService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getAssetIssueDetails(userId: number, siteId: number, issueId: number) {
@@ -1943,7 +2216,7 @@ export class AssetService {
         'asset.criticality',
         'asset.department',
         'asset.location',
-        'asset.maintainedBy', // Add this line
+        'asset.maintainedBy',
         'reporter',
         'creator',
         'updater',
@@ -1954,7 +2227,6 @@ export class AssetService {
       throw new NotFoundException('Issue not found');
     }
 
-    // Verify the asset belongs to the site
     if (issue.asset.siteId !== siteId) {
       throw new ForbiddenException('Issue does not belong to this site');
     }
@@ -1974,7 +2246,6 @@ export class AssetService {
       throw new NotFoundException('Issue not found');
     }
 
-    // Verify the asset belongs to the site
     if (issue.asset.siteId !== siteId) {
       throw new ForbiddenException('Issue does not belong to this site');
     }
@@ -1990,8 +2261,12 @@ export class AssetService {
       `Issue "${issue.name}" deleted`,
     );
 
+    // ✅ Invalidate issue caches
+    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
+
     return { message: 'Issue deleted successfully' };
   }
+
   async createAssetIssue(
     userId: number,
     siteId: number,
@@ -1999,7 +2274,6 @@ export class AssetService {
   ) {
     await this.canCreate(userId, siteId);
 
-    // Verify asset exists and belongs to the site
     const asset = await this.assetRepository.findOne({
       where: { id: createIssueDto.assetId, siteId, isActive: true },
     });
@@ -2008,7 +2282,6 @@ export class AssetService {
       throw new NotFoundException('Asset not found');
     }
 
-    // Verify reporter exists
     const reporter = await this.userRepository.findOne({
       where: { id: createIssueDto.reportedBy },
     });
@@ -2017,7 +2290,6 @@ export class AssetService {
       throw new NotFoundException('Reporter user not found');
     }
 
-    // Verify maintainer if provided
     if (createIssueDto.maintainedBy) {
       const maintainer = await this.userRepository.findOne({
         where: { id: createIssueDto.maintainedBy },
@@ -2034,7 +2306,7 @@ export class AssetService {
       reportedBy: createIssueDto.reportedBy,
       reportedDate: createIssueDto.reportedDate,
       description: createIssueDto.description || null,
-      imagePaths: createIssueDto.imagePaths || null, // Store array of file paths
+      imagePaths: createIssueDto.imagePaths || null,
       maintainedBy: createIssueDto.maintainedBy || null,
       status: createIssueDto.status || IssueStatus.REPORTED,
       createdBy: userId,
@@ -2042,13 +2314,15 @@ export class AssetService {
 
     await this.assetIssueRepository.save(issue);
 
-    // Create audit log
     await this.createAuditLog(
       asset.id,
       AuditActionType.ASSET_UPDATED,
       userId,
       `Issue "${issue.name}" reported`,
     );
+
+    // ✅ Invalidate issue caches
+    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
 
     const fullIssue = await this.assetIssueRepository.findOne({
       where: { id: issue.id },
@@ -2086,7 +2360,6 @@ export class AssetService {
       throw new NotFoundException('Issue not found');
     }
 
-    // Verify the asset belongs to the site
     if (issue.asset.siteId !== siteId) {
       throw new ForbiddenException('Issue does not belong to this site');
     }
@@ -2094,7 +2367,6 @@ export class AssetService {
     const oldValues: string[] = [];
     const newValues: string[] = [];
 
-    // Track changes
     if (
       updateIssueDto.name !== undefined &&
       updateIssueDto.name !== issue.name
@@ -2178,19 +2450,67 @@ export class AssetService {
       );
     }
 
+    // ✅ Invalidate issue caches
+    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
+
     return {
       message: 'Issue updated successfully',
       issue: await this.getAssetIssueDetails(userId, siteId, issueId),
     };
   }
 
-  // Updated helper method to format issue response
+  // ✅ Helper method to generate filter hash for caching
+  private generateFilterHash(filterDto: AssetFilterDto): string {
+    const filters = [
+      filterDto.search || '',
+      filterDto.categoryId || '',
+      filterDto.healthStatusId || '',
+      filterDto.complianceStatusId || '',
+      filterDto.assetStateId || '',
+      filterDto.criticalityId || '',
+      filterDto.departmentId || '',
+      filterDto.locationId || '',
+      filterDto.assignedToId || '',
+      filterDto.maintainedById || '',
+      filterDto.maintenanceUpToDate !== undefined
+        ? filterDto.maintenanceUpToDate
+        : '',
+    ].join(':');
+
+    return createHash('md5').update(filters).digest('hex');
+  }
+
+  // ✅ Helper method to generate audit filter hash
+  private generateAuditFilterHash(
+    search?: string,
+    actionType?: AuditActionType,
+  ): string {
+    const filters = [search || '', actionType || ''].join(':');
+    return createHash('md5').update(filters).digest('hex');
+  }
+
+  // ✅ Helper method to generate issue filter hash
+  private generateIssueFilterHash(filterDto: AssetIssueFilterDto): string {
+    const filters = [
+      filterDto.search || '',
+      filterDto.assetId || '',
+      filterDto.status || '',
+      filterDto.reportedBy || '',
+      filterDto.maintainedBy || '',
+      filterDto.criticalityId || '',
+      filterDto.departmentId || '',
+      filterDto.locationId || '',
+    ].join(':');
+
+    return createHash('md5').update(filters).digest('hex');
+  }
+
   private formatIssueResponse(issue: AssetIssue) {
     return {
       id: issue.id,
       name: issue.name,
       description: issue.description,
-      imagePaths: issue.imagePaths || [], // Return array of image paths
+      imagePaths: issue.imagePaths || [],
       reportedDate: issue.reportedDate,
       status: issue.status,
       asset: {
