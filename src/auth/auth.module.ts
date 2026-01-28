@@ -11,6 +11,7 @@ import { Organization } from '../organization/entities/organization.entity';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { EmailModule } from '../email/email.module';
 import { OrganizationModule } from '../organization/organization.module';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { OrganizationModule } from '../organization/organization.module';
     }),
     EmailModule,
     OrganizationModule,
+    CacheModule, // ✅ Import CacheModule
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

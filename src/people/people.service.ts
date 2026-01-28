@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
+import { createHash } from 'crypto';
 import { User } from '../auth/entities/user.entity';
 import {
   SiteMember,
@@ -31,6 +32,50 @@ import {
   CreatePersonNoteDto,
   UpdatePersonNoteDto,
 } from './dto/person-note.dto';
+import { CacheService } from '../cache/cache.service';
+
+// ✅ Cache key constants
+const PEOPLE_CACHE_KEYS = {
+  PEOPLE_LIST: (
+    siteId: number,
+    page?: number,
+    limit?: number,
+    filterHash?: string,
+  ) =>
+    `people:list:${siteId}:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  PERSON_DETAILS: (siteId: number, personId: number) =>
+    `people:${personId}:site:${siteId}:details`,
+  PERSON_ASSETS: (
+    siteId: number,
+    personId: number,
+    page?: number,
+    limit?: number,
+    searchHash?: string,
+  ) =>
+    `people:${personId}:assets:${siteId}:${page || '*'}:${limit || '*'}:${searchHash || '*'}`,
+  PERSON_TASKS: (
+    siteId: number,
+    personId: number,
+    page?: number,
+    limit?: number,
+    filterHash?: string,
+  ) =>
+    `people:${personId}:tasks:${siteId}:${page || '*'}:${limit || '*'}:${filterHash || '*'}`,
+  ACTIVITY_LOGS: (
+    siteId: number,
+    personId: number,
+    page?: number,
+    limit?: number,
+  ) => `people:${personId}:activity:${siteId}:${page || '*'}:${limit || '*'}`,
+  PERSON_NOTES: (
+    siteId: number,
+    personId: number,
+    page?: number,
+    limit?: number,
+    searchHash?: string,
+  ) =>
+    `people:${personId}:notes:${siteId}:${page || '*'}:${limit || '*'}:${searchHash || '*'}`,
+};
 
 @Injectable()
 export class PeopleService {
@@ -51,7 +96,29 @@ export class PeopleService {
     private personNoteRepository: Repository<PersonNote>,
     @InjectRepository(Department)
     private departmentRepository: Repository<Department>,
+    private cacheService: CacheService,
   ) {}
+
+  // ✅ OPTIMIZED: Invalidate person caches
+  private async invalidatePersonCaches(
+    siteId: number,
+    personId: number,
+  ): Promise<void> {
+    const promises = [
+      this.cacheService.del(PEOPLE_CACHE_KEYS.PERSON_DETAILS(siteId, personId)),
+      this.cacheService.delPattern(`people:${personId}:assets:${siteId}:*`),
+      this.cacheService.delPattern(`people:${personId}:tasks:${siteId}:*`),
+      this.cacheService.delPattern(`people:${personId}:activity:${siteId}:*`),
+      this.cacheService.delPattern(`people:${personId}:notes:${siteId}:*`),
+      this.cacheService.delPattern(`people:list:${siteId}:*`),
+    ];
+    await Promise.all(promises);
+  }
+
+  private generateFilterHash(filterObj: Record<string, any>): string {
+    const filterStr = JSON.stringify(filterObj);
+    return createHash('md5').update(filterStr).digest('hex');
+  }
 
   private async checkUserRole(
     userId: number,
@@ -167,6 +234,31 @@ export class PeopleService {
     }
 
     const validLimit = Math.min(limit, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = this.generateFilterHash({
+      search: filterDto.search,
+      sortBy: filterDto.sortBy,
+      sortOrder: filterDto.sortOrder,
+    });
+    const cacheKey = `people:list:${siteId}:${page}:${validLimit}:${filterHash}`;
+
+    const cached = await this.cacheService.get<{
+      message: string;
+      people: PersonSummaryDto[];
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+        hasNextPage: boolean;
+        hasPreviousPage: boolean;
+      };
+    }>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.siteMemberRepository
@@ -266,7 +358,7 @@ export class PeopleService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response = {
       message: `Found ${total} people`,
       people: summaries,
       pagination: {
@@ -278,6 +370,11 @@ export class PeopleService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   private async getPersonLastFiveActivities(
@@ -393,6 +490,24 @@ export class PeopleService {
   > {
     await this.canRead(userId, siteId);
 
+    // ✅ OPTIMIZED: Check cache first
+    const cacheKey = PEOPLE_CACHE_KEYS.PERSON_DETAILS(siteId, personId);
+    const cached = await this.cacheService.get<
+      PersonDetailsDto & {
+        lastActivities: Array<{
+          date: Date;
+          type: string;
+          description: string;
+          oldValue: string | null;
+          newValue: string | null;
+          source: string;
+        }>;
+      }
+    >(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const member = await this.siteMemberRepository.findOne({
       where: {
         userId: personId,
@@ -443,7 +558,16 @@ export class PeopleService {
     const lastActivity =
       lastActivities.length > 0 ? lastActivities[0].date : null;
 
-    return {
+    const response: PersonDetailsDto & {
+      lastActivities: Array<{
+        date: Date;
+        type: string;
+        description: string;
+        oldValue: string | null;
+        newValue: string | null;
+        source: string;
+      }>;
+    } = {
       id: member.userId || 0,
       name: member.user.name || 'Unknown',
       email: member.user.email,
@@ -460,6 +584,11 @@ export class PeopleService {
       lastActivity: lastActivity,
       lastActivities: lastActivities,
     };
+
+    // ✅ Cache for 10 minutes
+    await this.cacheService.set(cacheKey, response, 600);
+
+    return response;
   }
 
   async getPersonAssets(
@@ -526,6 +655,28 @@ export class PeopleService {
       const validLimit = Math.min(limit || 10, 100);
       const skip = (currentPage - 1) * validLimit;
 
+      // ✅ OPTIMIZED: Check cache
+      const searchHash = search
+        ? createHash('md5').update(search).digest('hex')
+        : 'none';
+      const cacheKey = `people:${personId}:assets:${siteId}:${currentPage}:${validLimit}:${searchHash}`;
+
+      const cached = await this.cacheService.get<{
+        message: string;
+        assets: Asset[] | Record<string, unknown>[];
+        pagination: {
+          page: number;
+          limit: number;
+          total: number;
+          totalPages: number;
+          hasNextPage: boolean;
+          hasPreviousPage: boolean;
+        };
+      }>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+
       [assets, total] = await query
         .skip(skip)
         .take(validLimit)
@@ -533,7 +684,7 @@ export class PeopleService {
 
       const totalPages = Math.ceil(total / validLimit);
 
-      return {
+      const response = {
         message: `Found ${total} asset(s) assigned to person`,
         assets: selectedFields
           ? this.filterFields(assets, selectedFields)
@@ -547,6 +698,11 @@ export class PeopleService {
           hasPreviousPage: currentPage > 1,
         },
       };
+
+      // ✅ Cache for 5 minutes
+      await this.cacheService.set(cacheKey, response, 300);
+
+      return response;
     }
 
     // Return all assets without pagination
@@ -591,6 +747,31 @@ export class PeopleService {
     }
 
     const validLimit = Math.min(limit, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with filter hash
+    const filterHash = this.generateFilterHash({
+      status: filterDto.status,
+      priority: filterDto.priority,
+      search: filterDto.search,
+    });
+    const cacheKey = `people:${personId}:tasks:${siteId}:${page}:${validLimit}:${filterHash}`;
+
+    const cached = await this.cacheService.get<{
+      message: string;
+      tasks: Task[];
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+        hasNextPage: boolean;
+        hasPreviousPage: boolean;
+      };
+    }>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.taskRepository
@@ -631,7 +812,7 @@ export class PeopleService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response = {
       message: `Found ${total} task(s) for person`,
       tasks: tasks,
       pagination: {
@@ -643,6 +824,11 @@ export class PeopleService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async createTask(
@@ -690,6 +876,9 @@ export class PeopleService {
       userId,
     );
 
+    // ✅ Invalidate person caches
+    await this.invalidatePersonCaches(siteId, createTaskDto.assignedToId);
+
     return savedTask;
   }
 
@@ -722,6 +911,9 @@ export class PeopleService {
         undefined,
         userId,
       );
+
+      // ✅ Invalidate person caches
+      await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
     return updatedTask;
@@ -759,6 +951,9 @@ export class PeopleService {
         undefined,
         userId,
       );
+
+      // ✅ Invalidate person caches
+      await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
     return updatedTask;
@@ -778,6 +973,26 @@ export class PeopleService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Check cache
+    const cacheKey = `people:${personId}:activity:${siteId}:${page}:${validLimit}`;
+
+    const cached = await this.cacheService.get<{
+      message: string;
+      logs: PersonActivityLog[];
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+        hasNextPage: boolean;
+        hasPreviousPage: boolean;
+      };
+    }>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     const query = this.activityLogRepository
@@ -795,7 +1010,7 @@ export class PeopleService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response = {
       message: `Found ${total} activity log(s)`,
       logs: logs,
       pagination: {
@@ -807,6 +1022,11 @@ export class PeopleService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async getPersonNotes(
@@ -824,6 +1044,29 @@ export class PeopleService {
     }
 
     const validLimit = Math.min(limit || 10, 100);
+
+    // ✅ OPTIMIZED: Generate cache key with search hash
+    const searchHash = search
+      ? createHash('md5').update(search).digest('hex')
+      : 'none';
+    const cacheKey = `people:${personId}:notes:${siteId}:${page}:${validLimit}:${searchHash}`;
+
+    const cached = await this.cacheService.get<{
+      message: string;
+      notes: PersonNote[];
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+        hasNextPage: boolean;
+        hasPreviousPage: boolean;
+      };
+    }>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const skip = (page - 1) * validLimit;
 
     let query = this.personNoteRepository
@@ -847,7 +1090,7 @@ export class PeopleService {
 
     const totalPages = Math.ceil(total / validLimit);
 
-    return {
+    const response = {
       message: `Found ${total} note(s)`,
       notes: notes,
       pagination: {
@@ -859,6 +1102,11 @@ export class PeopleService {
         hasPreviousPage: page > 1,
       },
     };
+
+    // ✅ Cache for 5 minutes
+    await this.cacheService.set(cacheKey, response, 300);
+
+    return response;
   }
 
   async createPersonNote(
@@ -887,6 +1135,9 @@ export class PeopleService {
       undefined,
       userId,
     );
+
+    // ✅ Invalidate person caches
+    await this.invalidatePersonCaches(siteId, personId);
 
     return savedNote;
   }
@@ -920,6 +1171,9 @@ export class PeopleService {
       userId,
     );
 
+    // ✅ Invalidate person caches
+    await this.invalidatePersonCaches(siteId, note.userId);
+
     return updatedNote;
   }
 
@@ -945,6 +1199,9 @@ export class PeopleService {
       undefined,
       userId,
     );
+
+    // ✅ Invalidate person caches
+    await this.invalidatePersonCaches(siteId, note.userId);
   }
 
   async logActivity(

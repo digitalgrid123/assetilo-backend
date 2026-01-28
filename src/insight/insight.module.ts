@@ -1,0 +1,35 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { InsightService } from './insight.service';
+import { InsightController } from './insight.controller';
+import { Asset } from '../asset/entities/asset.entity';
+import { AssetIssue } from '../asset/entities/asset-issue.entity';
+import { Site } from '../organization/entities/site.entity';
+import { Organization } from '../organization/entities/organization.entity';
+import { SiteMember } from '../organization/entities/site-member.entity';
+import { Category } from '../global-attributes/entities/category.entity';
+import { AssetState } from '../global-attributes/entities/asset-state.entity';
+import { HealthStatus } from '../global-attributes/entities/health-status.entity';
+import { ComplianceStatus } from '../global-attributes/entities/compliance-status.entity';
+import { CacheModule } from '../cache/cache.module';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      Asset,
+      AssetIssue,
+      Site,
+      Organization,
+      SiteMember,
+      Category,
+      AssetState,
+      HealthStatus,
+      ComplianceStatus,
+    ]),
+    CacheModule,
+  ],
+  controllers: [InsightController],
+  providers: [InsightService],
+  exports: [InsightService],
+})
+export class InsightModule {}

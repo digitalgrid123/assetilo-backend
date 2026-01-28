@@ -18,6 +18,7 @@ import {
   InvitationStatus,
 } from '../organization/entities/site-member.entity';
 import { Organization } from '../organization/entities/organization.entity';
+import { CacheService } from '../cache/cache.service';
 
 interface JwtPayload {
   sub: number;
@@ -33,6 +34,17 @@ interface RefreshTokenPayload {
   exp?: number;
 }
 
+// Cache key constants
+const CACHE_KEYS = {
+  USER_ORGS: (userId: number) => `user:${userId}:organizations`,
+  USER: (userId: number) => `user:${userId}`,
+  USER_EMAIL: (email: string) => `user:email:${email}`,
+  USER_GOOGLE: (googleId: string) => `user:google:${googleId}`,
+  USER_ORG_CHECK: (userId: number, orgId: number) =>
+    `user:${userId}:org:${orgId}`,
+  ORGANIZATION_SLUG: (slug: string) => `org:slug:${slug}`,
+};
+
 @Injectable()
 export class AuthService {
   private googleClient: OAuth2Client;
@@ -47,6 +59,7 @@ export class AuthService {
     private jwtService: JwtService,
     private emailService: EmailService,
     private organizationService: OrganizationService,
+    private cacheService: CacheService,
   ) {
     this.googleClient = new OAuth2Client(
       process.env.GOOGLE_CLIENT_ID,
@@ -64,7 +77,6 @@ export class AuthService {
   ) {
     const isProduction = process.env.NODE_ENV === 'production';
 
-    // Define base cookie options with proper typing
     const baseCookieOptions: CookieOptions = {
       httpOnly: true,
       secure: isProduction,
@@ -72,7 +84,6 @@ export class AuthService {
       path: '/',
     };
 
-    // For production, add domain for cross-subdomain access
     const cookieOptions: CookieOptions = isProduction
       ? {
           ...baseCookieOptions,
@@ -82,19 +93,16 @@ export class AuthService {
         }
       : baseCookieOptions;
 
-    // Access token (15 minutes)
     res.cookie('accessToken', accessToken, {
       ...cookieOptions,
       maxAge: 15 * 60 * 1000,
     });
 
-    // Refresh token (7 days)
     res.cookie('refreshToken', refreshToken, {
       ...cookieOptions,
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    // Onboarding cookie
     if (onboardingCompleted !== undefined) {
       res.cookie('_onboarding_complete', String(onboardingCompleted), {
         ...cookieOptions,
@@ -102,7 +110,6 @@ export class AuthService {
       });
     }
 
-    // Welcome cookie
     if (isWelcomeCompleted !== undefined) {
       res.cookie('_welcome_complete', String(isWelcomeCompleted), {
         ...cookieOptions,
@@ -121,10 +128,9 @@ export class AuthService {
     };
 
     if (isProduction) {
-      cookieOptions.domain = '.assetilo.com'; // Match your domain
+      cookieOptions.domain = '.assetilo.com';
     }
 
-    // Clear all auth cookies
     res.clearCookie('accessToken', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
     res.clearCookie('_onboarding_complete', cookieOptions);
@@ -153,10 +159,19 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
+  // ✅ OPTIMIZED: Cache user-org relationship (5 min TTL)
   private async isUserPartOfOrganization(
     userId: number,
     organizationId: number,
   ): Promise<boolean> {
+    const cacheKey = CACHE_KEYS.USER_ORG_CHECK(userId, organizationId);
+
+    // Check cache first
+    const cached = await this.cacheService.get<boolean>(cacheKey);
+    if (cached !== null) {
+      return cached;
+    }
+
     const count = await this.userRepository
       .createQueryBuilder('user')
       .innerJoin('user.organizations', 'org')
@@ -164,15 +179,27 @@ export class AuthService {
       .andWhere('org.id = :organizationId', { organizationId })
       .getCount();
 
-    return count > 0;
+    const result = count > 0;
+
+    // Cache for 5 minutes
+    await this.cacheService.set(cacheKey, result, 300);
+
+    return result;
   }
 
-  // In AuthService - COMPLETELY REWRITE getUserOrganizations:
-
+  // ✅ OPTIMIZED: Cache user organizations (10 min TTL)
   private async getUserOrganizations(userId: number): Promise<Organization[]> {
+    const cacheKey = CACHE_KEYS.USER_ORGS(userId);
+
+    // Check cache first
+    const cached = await this.cacheService.get<Organization[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const orgMap = new Map<number, Organization>();
 
-    // ✅ STEP 1: Get organizations where user is creator
+    // STEP 1: Get organizations where user is creator
     const createdOrgs = await this.organizationRepository.find({
       where: { createdBy: userId },
     });
@@ -181,7 +208,7 @@ export class AuthService {
       orgMap.set(org.id, org);
     });
 
-    // ✅ STEP 2: Get ALL organizations through ACTIVE site membership
+    // STEP 2: Get ALL organizations through ACTIVE site membership
     const siteMembers = await this.siteMemberRepository
       .createQueryBuilder('member')
       .innerJoinAndSelect('member.site', 'site')
@@ -197,21 +224,62 @@ export class AuthService {
       }
     });
 
-    // ✅ STEP 3: Return all unique organizations
-    return Array.from(orgMap.values());
+    const organizations = Array.from(orgMap.values());
+
+    // Cache for 10 minutes
+    await this.cacheService.set(cacheKey, organizations, 600);
+
+    return organizations;
   }
 
-  private async findUserForAuth(email: string, needsOrganizations = false) {
+  // ✅ OPTIMIZED: Cache user lookup by email
+  private async findUserForAuth(
+    email: string,
+    needsOrganizations = false,
+  ): Promise<User | null> {
+    const cacheKey = CACHE_KEYS.USER_EMAIL(email);
+
+    // Check cache first
+    const cached = await this.cacheService.get<User>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    let user: User | null;
     if (needsOrganizations) {
-      return this.userRepository.findOne({
+      user = await this.userRepository.findOne({
         where: { email },
         relations: ['organizations'],
       });
+    } else {
+      user = await this.userRepository.findOne({
+        where: { email },
+      });
     }
 
-    return this.userRepository.findOne({
-      where: { email },
-    });
+    if (user) {
+      // Cache for 15 minutes
+      await this.cacheService.set(cacheKey, user, 900);
+    }
+
+    return user;
+  }
+
+  // ✅ OPTIMIZED: Invalidate related caches when user is updated
+  private async invalidateUserCaches(
+    userId: number,
+    email?: string,
+  ): Promise<void> {
+    const promises = [
+      this.cacheService.del(CACHE_KEYS.USER(userId)),
+      this.cacheService.del(CACHE_KEYS.USER_ORGS(userId)),
+    ];
+
+    if (email) {
+      promises.push(this.cacheService.del(CACHE_KEYS.USER_EMAIL(email)));
+    }
+
+    await Promise.all(promises);
   }
 
   generateVerificationCode(): string {
@@ -254,6 +322,12 @@ export class AuthService {
     user.verificationCodeExpiry = verificationCodeExpiry;
 
     await this.userRepository.save(user);
+
+    // Invalidate cache on user update
+    if (user.id) {
+      await this.invalidateUserCaches(user.id, email);
+    }
+
     await this.emailService.sendVerificationCode(email, verificationCode);
 
     return {
@@ -287,50 +361,54 @@ export class AuthService {
         throw new UnauthorizedException('Email not provided by Google');
       }
 
-      // First, try to find by googleId (existing user with Google account)
-      let user = await this.userRepository.findOne({
-        where: { googleId },
-        relations: ['organizations'],
-      });
+      // ✅ OPTIMIZED: Check cache for Google ID first
+      const cached = await this.cacheService.get<User>(
+        CACHE_KEYS.USER_GOOGLE(googleId),
+      );
 
-      if (!user) {
-        // No existing Google account, check if email exists
-        user = await this.userRepository.findOne({
-          where: { email },
+      let user: User;
+      if (cached) {
+        user = cached;
+      } else {
+        const foundUser = await this.userRepository.findOne({
+          where: { googleId },
           relations: ['organizations'],
         });
+
+        if (foundUser) {
+          user = foundUser;
+        } else {
+          const emailUser = await this.findUserForAuth(email, true);
+          if (emailUser) {
+            user = emailUser;
+          } else {
+            user = this.userRepository.create({
+              email,
+              googleId,
+              name: name || undefined,
+              profilePicture: picture || undefined,
+              isVerified: true,
+              isWelcomeCompleted: false,
+              onboardingCompleted: false,
+              organizations: [],
+            });
+          }
+        }
       }
 
-      if (!user) {
-        // New user - use Google's email and name
-        user = this.userRepository.create({
-          email,
-          googleId,
-          name: name || undefined,
-          profilePicture: picture || undefined,
-          isVerified: true,
-          isWelcomeCompleted: false,
-          onboardingCompleted: false,
-          organizations: [],
-        });
-      } else {
-        // Existing user - preserve their custom email and name
-        user.googleId = googleId;
-        // Keep existing email, only use Google's if not set (new field)
-        if (!user.email) {
-          user.email = email;
-        }
-        // Keep existing name, only use Google's if not set
-        user.name = user.name || name || undefined;
-        // Update profile picture from Google if provided
-        if (picture) {
-          user.profilePicture = picture;
-        }
-        user.isVerified = true;
+      // Update or preserve user data
+      user.googleId = googleId;
+      if (!user.email) {
+        user.email = email;
+      }
+      user.name = user.name || name || undefined;
+      if (picture) {
+        user.profilePicture = picture;
+      }
+      user.isVerified = true;
 
-        if (!user.organizations) {
-          user.organizations = [];
-        }
+      if (!user.organizations) {
+        user.organizations = [];
       }
 
       if (slug) {
@@ -342,16 +420,22 @@ export class AuthService {
         );
 
         if (!isAlreadyMember) {
-          if (!user.organizations) {
-            user.organizations = [];
-          }
           user.organizations.push(organization);
         }
       }
 
       await this.userRepository.save(user);
 
+      // Invalidate caches on update
+      if (user.id) {
+        await this.invalidateUserCaches(user.id, email);
+        await this.cacheService.del(CACHE_KEYS.USER_GOOGLE(googleId));
+      }
+
       const allOrganizations = await this.getUserOrganizations(user.id);
+
+      // Cache Google user mapping
+      await this.cacheService.set(CACHE_KEYS.USER_GOOGLE(googleId), user, 1800);
 
       const { accessToken, refreshToken } = this.generateTokens(user);
 
@@ -426,6 +510,9 @@ export class AuthService {
     user.verificationCodeExpiry = undefined;
     await this.userRepository.save(user);
 
+    // Invalidate cache
+    await this.invalidateUserCaches(user.id, email);
+
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     const { accessToken, refreshToken } = this.generateTokens(user);
@@ -494,6 +581,9 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
+    // Invalidate user caches
+    await this.invalidateUserCaches(user.id, user.email);
+
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
@@ -540,7 +630,6 @@ export class AuthService {
     const { accessToken, refreshToken: newRefreshToken } =
       this.generateTokens(user);
 
-    // ✅ GET ALL ORGANIZATIONS
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     this.setAuthCookie(
@@ -551,7 +640,6 @@ export class AuthService {
       user.isWelcomeCompleted,
     );
 
-    // ✅ RETURN ALL ORGANIZATIONS
     return {
       success: true,
       organizations: allOrganizations,
@@ -570,6 +658,9 @@ export class AuthService {
 
     user.isWelcomeCompleted = true;
     await this.userRepository.save(user);
+
+    // Invalidate cache
+    await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
       res.cookie('_welcome_complete', 'true', {
@@ -611,7 +702,9 @@ export class AuthService {
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
 
-    // CRITICAL: Set the cookie from the backend response
+    // Invalidate cache
+    await this.invalidateUserCaches(user.id, user.email);
+
     if (res) {
       res.cookie('_onboarding_complete', 'true', {
         httpOnly: true,
