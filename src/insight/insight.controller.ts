@@ -44,31 +44,7 @@ export class InsightController {
   }
 
   /**
-   * Get health status breakdown for a site
-   */
-  @UseGuards(JwtAuthGuard)
-  @Get('health-status/site/:siteId')
-  async getHealthStatusBreakdown(
-    @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-  ) {
-    return this.insightService.getHealthStatusBreakdown(req.user.id, siteId);
-  }
-
-  /**
-   * Get asset state breakdown (lifecycle) for a site
-   */
-  @UseGuards(JwtAuthGuard)
-  @Get('asset-state/site/:siteId')
-  async getAssetStateBreakdown(
-    @Request() req: JwtRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-  ) {
-    return this.insightService.getAssetStateBreakdown(req.user.id, siteId);
-  }
-
-  /**
-   * Get total assets trend
+   * Get total assets trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/total-assets/site/:siteId')
@@ -85,7 +61,7 @@ export class InsightController {
   }
 
   /**
-   * Get good health assets trend
+   * Get good health assets trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/good-health/site/:siteId')
@@ -102,7 +78,7 @@ export class InsightController {
   }
 
   /**
-   * Get needing repair assets trend
+   * Get needing repair assets trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/needing-repair/site/:siteId')
@@ -119,7 +95,7 @@ export class InsightController {
   }
 
   /**
-   * Get lost/missing assets trend
+   * Get lost/missing assets trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/lost-missing/site/:siteId')
@@ -136,7 +112,7 @@ export class InsightController {
   }
 
   /**
-   * Get compliance rate trend
+   * Get compliance rate trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/compliance/site/:siteId')
@@ -153,7 +129,7 @@ export class InsightController {
   }
 
   /**
-   * Get asset utilization trend
+   * Get asset utilization trend for site
    */
   @UseGuards(JwtAuthGuard)
   @Get('trends/asset-utilization/site/:siteId')
@@ -165,6 +141,108 @@ export class InsightController {
     return this.insightService.getAssetUtilizationTrend(
       req.user.id,
       siteId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get total assets trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/total-assets/organization/:organizationId')
+  async getGlobalTotalAssetsTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalTotalAssetsTrend(
+      req.user.id,
+      organizationId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get good health trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/good-health/organization/:organizationId')
+  async getGlobalGoodHealthTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalGoodHealthTrend(
+      req.user.id,
+      organizationId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get needing repair trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/needing-repair/organization/:organizationId')
+  async getGlobalNeedingRepairTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalNeedingRepairTrend(
+      req.user.id,
+      organizationId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get lost/missing trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/lost-missing/organization/:organizationId')
+  async getGlobalLostMissingTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalLostMissingTrend(
+      req.user.id,
+      organizationId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get compliance trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/compliance/organization/:organizationId')
+  async getGlobalComplianceTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalComplianceTrend(
+      req.user.id,
+      organizationId,
+      days || 30,
+    );
+  }
+
+  /**
+   * Get asset utilization trend for global dashboard
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('trends/asset-utilization/organization/:organizationId')
+  async getGlobalAssetUtilizationTrend(
+    @Request() req: JwtRequest,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+    @Query('days', ParseIntPipe) days?: number,
+  ) {
+    return this.insightService.getGlobalAssetUtilizationTrend(
+      req.user.id,
+      organizationId,
       days || 30,
     );
   }

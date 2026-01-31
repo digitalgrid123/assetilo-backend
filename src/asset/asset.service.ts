@@ -55,6 +55,7 @@ import {
   SiteAuditLogsResponse,
   SiteUpdatesResponse,
 } from './types/asset-response.types';
+import { InsightService } from '../insight/insight.service';
 
 // ✅ Cache key constants for Asset Service
 const ASSET_CACHE_KEYS = {
@@ -138,14 +139,15 @@ export class AssetService {
     @InjectRepository(AssetIssue)
     private assetIssueRepository: Repository<AssetIssue>,
     private cacheService: CacheService,
+    private insightService: InsightService,
   ) {}
 
-  // ✅ OPTIMIZED: Invalidate asset-related caches
   private async invalidateAssetCaches(
     assetId: number,
     siteId: number,
   ): Promise<void> {
     const promises = [
+      // Existing asset cache invalidations
       this.cacheService.del(ASSET_CACHE_KEYS.ASSET(assetId)),
       this.cacheService.del(ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId)),
       this.cacheService.delPattern(`asset:list:${siteId}:*`),
@@ -154,20 +156,51 @@ export class AssetService {
       this.cacheService.delPattern(`asset:${assetId}:documents:*`),
       this.cacheService.delPattern(`asset:${assetId}:updates:*`),
       this.cacheService.delPattern(`asset:${assetId}:audit:*`),
+
+      // ✅ NEW: Invalidate insight caches
+      this.insightService.invalidateSiteInsightCaches(siteId),
     ];
+
+    // Also need to get organization ID and invalidate global caches
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      select: ['organizationId'],
+    });
+
+    if (site) {
+      promises.push(
+        this.insightService.invalidateGlobalInsightCaches(site.organizationId),
+      );
+    }
 
     await Promise.all(promises);
   }
 
-  // ✅ OPTIMIZED: Invalidate site-level caches
+  // ✅ UPDATED: Invalidate site-level caches including insights
   private async invalidateSiteCaches(siteId: number): Promise<void> {
     const promises = [
+      // Existing site cache invalidations
       this.cacheService.delPattern(`asset:list:${siteId}:*`),
       this.cacheService.delPattern(`site:${siteId}:assets`),
       this.cacheService.delPattern(`site:${siteId}:issues:*`),
       this.cacheService.delPattern(`site:${siteId}:updates:*`),
       this.cacheService.delPattern(`site:${siteId}:audit:*`),
+
+      // ✅ NEW: Invalidate insight caches
+      this.insightService.invalidateSiteInsightCaches(siteId),
     ];
+
+    // Get organization ID for global cache invalidation
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      select: ['organizationId'],
+    });
+
+    if (site) {
+      promises.push(
+        this.insightService.invalidateGlobalInsightCaches(site.organizationId),
+      );
+    }
 
     await Promise.all(promises);
   }
