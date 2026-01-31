@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Asset } from '../asset/entities/asset.entity';
-import { AssetIssue, IssueStatus } from '../asset/entities/asset-issue.entity';
 import { Site } from '../organization/entities/site.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import {
@@ -24,27 +23,16 @@ import {
   CategoryData,
   GlobalDashboard,
   LifecycleStateData,
-  MaintenanceIssueData,
   SiteDashboard,
   SiteUtilization,
   TrendDataPoint,
 } from './types/insight-response.types';
 
-// ✅ Cache key constants
+// ✅ Cache key constants - ONLY USED KEYS
 const INSIGHT_CACHE_KEYS = {
-  GLOBAL_DASHBOARD: () => `insight:dashboard:global`,
   SITE_DASHBOARD: (siteId: number) => `insight:dashboard:site:${siteId}`,
-  ASSET_HEALTH_TREND: (siteId: number, days?: number) =>
-    `insight:health-trend:${siteId}:${days || 30}`,
-  ASSET_LIFECYCLE: (siteId: number) => `insight:lifecycle:${siteId}`,
-  ASSET_CATEGORIES: (siteId: number) => `insight:categories:${siteId}`,
-  MAINTENANCE_ISSUES: (siteId: number) => `insight:maintenance:${siteId}`,
-  SITE_UTILIZATION: (organizationId: number) =>
-    `insight:utilization:org:${organizationId}`,
-  ASSET_HEALTH_BREAKDOWN: (siteId: number) =>
-    `insight:health-breakdown:${siteId}`,
-  ASSET_STATE_BREAKDOWN: (siteId: number) =>
-    `insight:state-breakdown:${siteId}`,
+  GLOBAL_DASHBOARD: (organizationId: number) =>
+    `insight:dashboard:global:${organizationId}`,
   TOTAL_ASSETS_TREND: (siteId: number, days?: number) =>
     `insight:trend:total-assets:${siteId}:${days || 30}`,
   GOOD_HEALTH_TREND: (siteId: number, days?: number) =>
@@ -57,6 +45,18 @@ const INSIGHT_CACHE_KEYS = {
     `insight:trend:compliance:${siteId}:${days || 30}`,
   ASSET_UTILIZATION_TREND: (siteId: number, days?: number) =>
     `insight:trend:asset-utilization:${siteId}:${days || 30}`,
+  GLOBAL_TOTAL_ASSETS_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:total-assets:${organizationId}:${days || 30}`,
+  GLOBAL_GOOD_HEALTH_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:good-health:${organizationId}:${days || 30}`,
+  GLOBAL_NEEDING_REPAIR_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:needing-repair:${organizationId}:${days || 30}`,
+  GLOBAL_LOST_MISSING_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:lost-missing:${organizationId}:${days || 30}`,
+  GLOBAL_COMPLIANCE_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:compliance:${organizationId}:${days || 30}`,
+  GLOBAL_ASSET_UTILIZATION_TREND: (organizationId: number, days?: number) =>
+    `insight:trend:global:asset-utilization:${organizationId}:${days || 30}`,
 };
 
 @Injectable()
@@ -64,8 +64,6 @@ export class InsightService {
   constructor(
     @InjectRepository(Asset)
     private assetRepository: Repository<Asset>,
-    @InjectRepository(AssetIssue)
-    private assetIssueRepository: Repository<AssetIssue>,
     @InjectRepository(Site)
     private siteRepository: Repository<Site>,
     @InjectRepository(Organization)
@@ -127,12 +125,10 @@ export class InsightService {
       throw new NotFoundException('Organization not found');
     }
 
-    // Check if user is org owner
     if (org.createdBy === userId) {
       return true;
     }
 
-    // Check if user is member of any site in this org
     const member = await this.siteMemberRepository.findOne({
       where: {
         site: { organizationId },
@@ -150,10 +146,8 @@ export class InsightService {
    */
   private async calculateHealthMetrics(
     assetIds: number[],
-    previousAssetIds?: number[],
   ): Promise<AssetMetrics> {
     const total = assetIds.length;
-    const previousTotal = previousAssetIds?.length || total;
 
     if (total === 0) {
       return {
@@ -165,17 +159,6 @@ export class InsightService {
         assetUtilization: { count: 0, percentage: 0, trend: 'stable' },
       };
     }
-
-    // Get first asset to get siteId
-    const firstAsset =
-      assetIds.length > 0
-        ? await this.assetRepository.findOne({
-            where: { id: assetIds[0] },
-            select: ['siteId'],
-          })
-        : null;
-
-    const siteId = firstAsset?.siteId;
 
     const healthStatuses = await this.healthStatusRepository.find();
 
@@ -224,9 +207,18 @@ export class InsightService {
       },
     });
 
-    // Calculate compliance rate
-    const compliantStatusIds: number[] = [];
+    // Get first asset to get siteId for compliance calculation
+    const firstAsset =
+      assetIds.length > 0
+        ? await this.assetRepository.findOne({
+            where: { id: assetIds[0] },
+            select: ['siteId'],
+          })
+        : null;
 
+    const siteId = firstAsset?.siteId;
+
+    const compliantStatusIds: number[] = [];
     if (siteId) {
       const complianceStatuses = await this.complianceStatusRepository.find({
         where: { siteId, isActive: true },
@@ -252,7 +244,6 @@ export class InsightService {
       },
     });
 
-    // Calculate asset utilization (assigned assets)
     const utilizedAssetCount = await this.assetRepository.count({
       where: {
         id: In(assetIds),
@@ -260,109 +251,45 @@ export class InsightService {
       },
     });
 
-    // Previous period calculations
-    const previousGood = previousAssetIds
-      ? await this.assetRepository.count({
-          where: {
-            id: In(previousAssetIds),
-            healthStatusId: In(goodHealthIds.length > 0 ? goodHealthIds : [-1]),
-          },
-        })
-      : goodHealthCount;
-
-    const previousNeeds = previousAssetIds
-      ? await this.assetRepository.count({
-          where: {
-            id: In(previousAssetIds),
-            healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
-          },
-        })
-      : needsRepairCount;
-
-    const previousLost = previousAssetIds
-      ? await this.assetRepository.count({
-          where: {
-            id: In(previousAssetIds),
-            healthStatusId: In(
-              lostMissingIds.length > 0 ? lostMissingIds : [-1],
-            ),
-          },
-        })
-      : lostMissingCount;
-
-    const previousCompliant = previousAssetIds
-      ? await this.assetRepository.count({
-          where: {
-            id: In(previousAssetIds),
-            complianceStatusId: In(
-              compliantStatusIds.length > 0 ? compliantStatusIds : [-1],
-            ),
-          },
-        })
-      : compliantCount;
-
-    const previousUtilized = previousAssetIds
-      ? await this.assetRepository.count({
-          where: {
-            id: In(previousAssetIds),
-            assignedToId: Not(IsNull()),
-          },
-        })
-      : utilizedAssetCount;
-
-    const calculateTrend = (
-      current: number,
-      previous: number,
-    ): 'up' | 'down' | 'stable' => {
-      if (current > previous) return 'up';
-      if (current < previous) return 'down';
-      return 'stable';
-    };
-
     return {
       total: {
         count: total,
         percentage: 100,
-        trend:
-          total > previousTotal
-            ? 'up'
-            : total < previousTotal
-              ? 'down'
-              : 'stable',
+        trend: 'stable',
       },
       goodHealth: {
         count: goodHealthCount,
         percentage: total > 0 ? Math.round((goodHealthCount / total) * 100) : 0,
-        trend: calculateTrend(goodHealthCount, previousGood),
+        trend: 'stable',
       },
       needingRepair: {
         count: needsRepairCount,
         percentage:
           total > 0 ? Math.round((needsRepairCount / total) * 100) : 0,
-        trend: calculateTrend(needsRepairCount, previousNeeds),
+        trend: 'stable',
       },
       lostMissing: {
         count: lostMissingCount,
         percentage:
           total > 0 ? Math.round((lostMissingCount / total) * 100) : 0,
-        trend: calculateTrend(lostMissingCount, previousLost),
+        trend: 'stable',
       },
       complianceRate: {
         count: compliantCount,
         percentage: total > 0 ? Math.round((compliantCount / total) * 100) : 0,
-        trend: calculateTrend(compliantCount, previousCompliant),
+        trend: 'stable',
       },
       assetUtilization: {
         count: utilizedAssetCount,
         percentage:
           total > 0 ? Math.round((utilizedAssetCount / total) * 100) : 0,
-        trend: calculateTrend(utilizedAssetCount, previousUtilized),
+        trend: 'stable',
       },
     };
   }
 
   /**
-   * Get asset lifecycle breakdown
+   * Get asset lifecycle breakdown for a site
    */
   private async getLifecycleBreakdown(
     siteId: number,
@@ -401,13 +328,59 @@ export class InsightService {
   }
 
   /**
+   * Get asset lifecycle breakdown for organization (across all sites)
+   */
+  private async getGlobalLifecycleBreakdown(
+    organizationId: number,
+  ): Promise<LifecycleStateData[]> {
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const siteIds = sites.map((s) => s.id);
+
+    const stateAssets = await this.assetRepository
+      .createQueryBuilder('asset')
+      .where('asset.siteId IN (:...siteIds)', { siteIds })
+      .andWhere('asset.isActive = :isActive', { isActive: true })
+      .leftJoinAndSelect('asset.assetState', 'state')
+      .getMany();
+
+    const total = stateAssets.length;
+
+    const stateMap = new Map<string, number>();
+
+    stateAssets.forEach((asset) => {
+      if (asset.assetState) {
+        const stateName = asset.assetState.name;
+        stateMap.set(stateName, (stateMap.get(stateName) || 0) + 1);
+      }
+    });
+
+    const uniqueStateNames = new Set(
+      stateAssets.map((a) => a.assetState?.name).filter(Boolean),
+    );
+
+    return Array.from(uniqueStateNames)
+      .map((stateName) => ({
+        name: stateName as string,
+        count: stateMap.get(stateName as string) || 0,
+        percentage:
+          total > 0
+            ? Math.round(
+                ((stateMap.get(stateName as string) || 0) / total) * 100,
+              )
+            : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+  }
+
+  /**
    * Get asset categories breakdown
    */
   private async getCategoryBreakdown(siteId: number): Promise<CategoryData[]> {
-    const categories = await this.categoryRepository.find({
-      where: { siteId, isActive: true },
-    });
-
     const categoryAssets = await this.assetRepository.find({
       where: { siteId, isActive: true },
       relations: ['category'],
@@ -415,134 +388,26 @@ export class InsightService {
 
     const total = categoryAssets.length;
 
-    const categoryMap = new Map<number, number>();
+    if (total === 0) {
+      return [];
+    }
+
+    const categoryMap = new Map<string, number>();
     categoryAssets.forEach((asset) => {
-      if (asset.categoryId) {
-        categoryMap.set(
-          asset.categoryId,
-          (categoryMap.get(asset.categoryId) || 0) + 1,
-        );
+      if (asset.category && asset.category.name) {
+        const categoryName = asset.category.name;
+        categoryMap.set(categoryName, (categoryMap.get(categoryName) || 0) + 1);
       }
     });
 
-    return categories
-      .map((category) => ({
-        name: category.name,
-        count: categoryMap.get(category.id) || 0,
-        percentage:
-          total > 0
-            ? Math.round(((categoryMap.get(category.id) || 0) / total) * 100)
-            : 0,
+    const result = Array.from(categoryMap.entries())
+      .map(([name, count]) => ({
+        name,
+        count,
+        percentage: Math.round((count / total) * 100),
       }))
-      .filter((cat) => cat.count > 0)
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
-  }
-
-  /**
-   * Get maintenance issues breakdown
-   */
-  private async getMaintenanceIssuesBreakdown(
-    siteId: number,
-  ): Promise<MaintenanceIssueData[]> {
-    const categories = await this.categoryRepository.find({
-      where: { siteId, isActive: true },
-    });
-
-    const assets = await this.assetRepository.find({
-      where: { siteId, isActive: true },
-      select: ['id', 'categoryId'],
-    });
-
-    const assetsByCategory = new Map<number, number[]>();
-    assets.forEach((asset) => {
-      if (asset.categoryId) {
-        if (!assetsByCategory.has(asset.categoryId)) {
-          assetsByCategory.set(asset.categoryId, []);
-        }
-        assetsByCategory.get(asset.categoryId)!.push(asset.id);
-      }
-    });
-
-    const result: MaintenanceIssueData[] = [];
-
-    for (const category of categories) {
-      const assetIds = assetsByCategory.get(category.id) || [];
-
-      if (assetIds.length === 0) continue;
-
-      const openCount = await this.assetIssueRepository.count({
-        where: {
-          assetId: In(assetIds),
-          status: IssueStatus.REPORTED,
-          isActive: true,
-        },
-      });
-
-      const resolvedCount = await this.assetIssueRepository.count({
-        where: {
-          assetId: In(assetIds),
-          status: IssueStatus.RESOLVED,
-          isActive: true,
-        },
-      });
-
-      if (openCount > 0 || resolvedCount > 0) {
-        result.push({
-          name: category.name,
-          openCount,
-          resolvedCount,
-          totalCount: openCount + resolvedCount,
-        });
-      }
-    }
-
-    return result.sort((a, b) => b.openCount - a.openCount).slice(0, 5);
-  }
-
-  /**
-   * Get health trend over time
-   */
-  private async getHealthTrend(
-    siteId: number,
-    days: number = 30,
-  ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const assets = await this.assetRepository.find({
-      where: {
-        siteId,
-        isActive: true,
-        createdAt: Between(startDate, endDate),
-      },
-      order: { createdAt: 'ASC' },
-    });
-
-    const trendMap = new Map<string, number>();
-
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
-    const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
-
-    for (let i = 0; i < days; i++) {
-      const currentDate = new Date(startDate);
-      currentDate.setDate(currentDate.getDate() + i);
-      const dateStr = currentDate.toISOString().split('T')[0];
-
-      cumulativeCount += trendMap.get(dateStr) || 0;
-
-      result.push({
-        date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
-      });
-    }
 
     return result;
   }
@@ -870,68 +735,6 @@ export class InsightService {
   }
 
   /**
-   * Get critical assets
-   */
-  private async getCriticalAssets(
-    siteId: number,
-    limit: number = 5,
-  ): Promise<
-    Array<{
-      id: number;
-      name: string;
-      assetTagId: string | null;
-      healthStatus: string;
-      category: string;
-    }>
-  > {
-    const healthStatuses = await this.healthStatusRepository.find();
-    const poorHealthIds = healthStatuses
-      .filter((h) =>
-        ['fair', 'poor', 'degraded', 'critical'].some((keyword) =>
-          h.name.toLowerCase().includes(keyword),
-        ),
-      )
-      .map((h) => h.id);
-
-    const criticalAssets = await this.assetRepository.find({
-      where: {
-        siteId,
-        isActive: true,
-        healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
-      },
-      relations: ['healthStatus', 'category'],
-      take: limit,
-    });
-
-    return criticalAssets.map((asset) => ({
-      id: asset.id,
-      name: asset.name,
-      assetTagId: asset.assetTagId || null,
-      healthStatus: asset.healthStatus?.name || 'Unknown',
-      category: asset.category?.name || 'Unknown',
-    }));
-  }
-
-  /**
-   * Get overdue maintenance count
-   */
-  private async getOverdueMaintenanceCount(siteId: number): Promise<number> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return this.assetRepository.count({
-      where: {
-        siteId,
-        isActive: true,
-        nextMaintenanceDate: Between(
-          new Date('1900-01-01'),
-          new Date(today.getTime() - 1),
-        ),
-      },
-    });
-  }
-
-  /**
    * Get site utilization
    */
   private async getSiteUtilization(siteId: number): Promise<SiteUtilization> {
@@ -977,9 +780,9 @@ export class InsightService {
       );
     }
 
-    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_DASHBOARD();
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_DASHBOARD(organizationId);
     const cached = await this.cacheService.get<GlobalDashboard>(cacheKey);
-    if (cached && cached.organizationId === organizationId) {
+    if (cached) {
       return cached;
     }
 
@@ -998,48 +801,39 @@ export class InsightService {
     const siteIds = sites.map((s) => s.id);
     const allAssets = await this.assetRepository.find({
       where: { siteId: In(siteIds), isActive: true },
-      select: ['id', 'siteId'],
+      select: ['id'],
     });
 
-    const assetMetrics = await this.calculateHealthMetrics(
-      allAssets.map((a) => a.id),
-    );
+    const assetIds = allAssets.map((a) => a.id);
+    const assetMetrics = await this.calculateHealthMetrics(assetIds);
 
     const siteUtilizations = await Promise.all(
       sites.map((site) => this.getSiteUtilization(site.id)),
     );
 
-    const healthTrend = await this.getHealthTrend(siteIds[0] || 0, 30);
-
-    const categories = await this.categoryRepository.find({
-      where: { organizationId, isActive: true },
-    });
+    const lifecycleBreakdown =
+      await this.getGlobalLifecycleBreakdown(organizationId);
 
     const categoryAssets = await this.assetRepository.find({
       where: { siteId: In(siteIds), isActive: true },
       relations: ['category'],
     });
 
-    const categoryMap = new Map<number, number>();
+    const categoryMap = new Map<string, number>();
     categoryAssets.forEach((asset) => {
-      if (asset.categoryId) {
-        categoryMap.set(
-          asset.categoryId,
-          (categoryMap.get(asset.categoryId) || 0) + 1,
-        );
+      if (asset.category) {
+        const categoryName = asset.category.name;
+        categoryMap.set(categoryName, (categoryMap.get(categoryName) || 0) + 1);
       }
     });
 
-    const topCategories = categories
-      .map((category) => ({
-        name: category.name,
-        count: categoryMap.get(category.id) || 0,
+    const topCategories = Array.from(categoryMap.entries())
+      .map(([name, count]) => ({
+        name,
+        count,
         percentage:
           categoryAssets.length > 0
-            ? Math.round(
-                ((categoryMap.get(category.id) || 0) / categoryAssets.length) *
-                  100,
-              )
+            ? Math.round((count / categoryAssets.length) * 100)
             : 0,
       }))
       .filter((cat) => cat.count > 0)
@@ -1053,7 +847,7 @@ export class InsightService {
       totalAssets: allAssets.length,
       assetMetrics,
       topCategories,
-      overallHealthTrend: healthTrend,
+      lifecycleBreakdown,
       siteUtilization: siteUtilizations,
       lastUpdated: new Date(),
     };
@@ -1098,18 +892,12 @@ export class InsightService {
       assetMetrics,
       lifecycleBreakdown,
       categoryBreakdown,
-      maintenanceIssues,
-      healthTrend,
-      criticalAssets,
-      overdueCount,
+      siteUtilization,
     ] = await Promise.all([
       this.calculateHealthMetrics(assetIds),
       this.getLifecycleBreakdown(siteId),
       this.getCategoryBreakdown(siteId),
-      this.getMaintenanceIssuesBreakdown(siteId),
-      this.getHealthTrend(siteId, 30),
-      this.getCriticalAssets(siteId, 5),
-      this.getOverdueMaintenanceCount(siteId),
+      this.getSiteUtilization(siteId),
     ]);
 
     const result: SiteDashboard = {
@@ -1119,11 +907,8 @@ export class InsightService {
       organizationName: site.organization.name,
       assetMetrics,
       lifecycleBreakdown,
-      categoryBreakdown,
-      maintenanceIssues,
-      healthTrend,
-      criticalAssets,
-      overdueMaintenanceCount: overdueCount,
+      topCategories: categoryBreakdown,
+      siteUtilization: [siteUtilization],
       lastUpdated: new Date(),
     };
 
@@ -1133,84 +918,7 @@ export class InsightService {
   }
 
   /**
-   * Get health status breakdown
-   */
-  async getHealthStatusBreakdown(userId: number, siteId: number) {
-    await this.checkUserRole(userId, siteId);
-
-    const cacheKey = INSIGHT_CACHE_KEYS.ASSET_HEALTH_BREAKDOWN(siteId);
-    const cached = await this.cacheService.get<
-      Array<{
-        name: string;
-        count: number;
-        percentage: number;
-        color: string | null;
-      }>
-    >(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const healthStatuses = await this.healthStatusRepository.find({
-      where: { siteId, isActive: true },
-    });
-
-    const totalAssets = await this.assetRepository.count({
-      where: { siteId, isActive: true },
-    });
-
-    const result = await Promise.all(
-      healthStatuses.map(async (status) => {
-        const count = await this.assetRepository.count({
-          where: { siteId, healthStatusId: status.id, isActive: true },
-        });
-
-        return {
-          name: status.name,
-          count,
-          percentage:
-            totalAssets > 0 ? Math.round((count / totalAssets) * 100) : 0,
-          color: status.color || null,
-        };
-      }),
-    );
-
-    const filtered = result
-      .filter((r) => r.count > 0)
-      .sort((a, b) => b.count - a.count);
-
-    await this.cacheService.set(cacheKey, filtered, 1800);
-
-    return filtered;
-  }
-
-  /**
-   * Get asset state breakdown
-   */
-  async getAssetStateBreakdown(userId: number, siteId: number) {
-    await this.checkUserRole(userId, siteId);
-
-    const cacheKey = INSIGHT_CACHE_KEYS.ASSET_STATE_BREAKDOWN(siteId);
-    const cached = await this.cacheService.get<
-      Array<{
-        name: string;
-        count: number;
-        percentage: number;
-      }>
-    >(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const result = await this.getLifecycleBreakdown(siteId);
-
-    await this.cacheService.set(cacheKey, result, 1800);
-
-    return result;
-  }
-
-  /**
-   * Get total assets trend
+   * Get total assets trend for site
    */
   async getTotalAssetsTrend(userId: number, siteId: number, days: number = 30) {
     await this.checkUserRole(userId, siteId);
@@ -1228,7 +936,7 @@ export class InsightService {
   }
 
   /**
-   * Get good health trend
+   * Get good health trend for site
    */
   async getGoodHealthTrend(userId: number, siteId: number, days: number = 30) {
     await this.checkUserRole(userId, siteId);
@@ -1246,7 +954,7 @@ export class InsightService {
   }
 
   /**
-   * Get needing repair trend
+   * Get needing repair trend for site
    */
   async getNeedingRepairTrend(
     userId: number,
@@ -1268,7 +976,7 @@ export class InsightService {
   }
 
   /**
-   * Get lost/missing trend
+   * Get lost/missing trend for site
    */
   async getLostMissingTrend(userId: number, siteId: number, days: number = 30) {
     await this.checkUserRole(userId, siteId);
@@ -1286,7 +994,7 @@ export class InsightService {
   }
 
   /**
-   * Get compliance trend
+   * Get compliance trend for site
    */
   async getComplianceTrend(userId: number, siteId: number, days: number = 30) {
     await this.checkUserRole(userId, siteId);
@@ -1304,7 +1012,7 @@ export class InsightService {
   }
 
   /**
-   * Get asset utilization trend
+   * Get asset utilization trend for site
    */
   async getAssetUtilizationTrend(
     userId: number,
@@ -1326,26 +1034,486 @@ export class InsightService {
   }
 
   /**
+   * Get global total assets trend
+   */
+  async getGlobalTotalAssetsTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_TOTAL_ASSETS_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
+   * Get global good health trend
+   */
+  async getGlobalGoodHealthTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_GOOD_HEALTH_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const healthStatuses = await this.healthStatusRepository.find();
+    const goodHealthIds = healthStatuses
+      .filter((h) =>
+        ['excellent', 'good', 'operational'].some((keyword) =>
+          h.name.toLowerCase().includes(keyword),
+        ),
+      )
+      .map((h) => h.id);
+
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        healthStatusId: In(goodHealthIds.length > 0 ? goodHealthIds : [-1]),
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
+   * Get global needing repair trend
+   */
+  async getGlobalNeedingRepairTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_NEEDING_REPAIR_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const healthStatuses = await this.healthStatusRepository.find();
+    const poorHealthIds = healthStatuses
+      .filter((h) =>
+        ['fair', 'poor', 'degraded', 'critical'].some((keyword) =>
+          h.name.toLowerCase().includes(keyword),
+        ),
+      )
+      .map((h) => h.id);
+
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
+   * Get global lost/missing trend
+   */
+  async getGlobalLostMissingTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_LOST_MISSING_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const healthStatuses = await this.healthStatusRepository.find();
+    const lostMissingIds = healthStatuses
+      .filter((h) =>
+        ['lost', 'missing', 'disposed', 'decommissioned'].some((keyword) =>
+          h.name.toLowerCase().includes(keyword),
+        ),
+      )
+      .map((h) => h.id);
+
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        healthStatusId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
+   * Get global compliance trend
+   */
+  async getGlobalComplianceTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_COMPLIANCE_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const complianceStatuses = await this.complianceStatusRepository.find();
+
+    const compliantStatusIds = complianceStatuses
+      .filter((cs) =>
+        ['compliant', 'approved', 'passed', 'conforming'].some((keyword) =>
+          cs.name.toLowerCase().includes(keyword),
+        ),
+      )
+      .map((cs) => cs.id);
+
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        complianceStatusId: In(
+          compliantStatusIds.length > 0 ? compliantStatusIds : [-1],
+        ),
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
+   * Get global asset utilization trend
+   */
+  async getGlobalAssetUtilizationTrend(
+    userId: number,
+    organizationId: number,
+    days: number = 30,
+  ) {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+
+    const sites = await this.siteRepository.find({
+      where: { organizationId },
+    });
+
+    if (sites.length === 0) return [];
+
+    const cacheKey = INSIGHT_CACHE_KEYS.GLOBAL_ASSET_UTILIZATION_TREND(
+      organizationId,
+      days,
+    );
+    const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
+    if (cached) return cached;
+
+    const siteIds = sites.map((s) => s.id);
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const assets = await this.assetRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isActive: true,
+        assignedToId: Not(IsNull()),
+        createdAt: Between(startDate, endDate),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    const trendMap = new Map<string, number>();
+    assets.forEach((asset) => {
+      const dateStr = asset.createdAt.toISOString().split('T')[0];
+      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
+    });
+
+    const result: TrendDataPoint[] = [];
+    let cumulativeCount = 0;
+
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() + i);
+      const dateStr = currentDate.toISOString().split('T')[0];
+
+      cumulativeCount += trendMap.get(dateStr) || 0;
+
+      result.push({
+        date: dateStr,
+        value: cumulativeCount,
+        count: trendMap.get(dateStr) || 0,
+      });
+    }
+
+    await this.cacheService.set(cacheKey, result, 1800);
+    return result;
+  }
+
+  /**
    * Invalidate site insight caches
    */
   async invalidateSiteInsightCaches(siteId: number): Promise<void> {
     const promises = [
       this.cacheService.del(INSIGHT_CACHE_KEYS.SITE_DASHBOARD(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.ASSET_HEALTH_TREND(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.ASSET_LIFECYCLE(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.ASSET_CATEGORIES(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.MAINTENANCE_ISSUES(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.ASSET_HEALTH_BREAKDOWN(siteId)),
-      this.cacheService.del(INSIGHT_CACHE_KEYS.ASSET_STATE_BREAKDOWN(siteId)),
       this.cacheService.delPattern(`insight:trend:*:${siteId}:*`),
     ];
     await Promise.all(promises);
   }
 
   /**
-   * Invalidate global dashboard cache
+   * Invalidate global insight caches
    */
-  async invalidateGlobalDashboardCache(): Promise<void> {
-    await this.cacheService.del(INSIGHT_CACHE_KEYS.GLOBAL_DASHBOARD());
+  async invalidateGlobalInsightCaches(organizationId: number): Promise<void> {
+    const promises = [
+      this.cacheService.del(
+        INSIGHT_CACHE_KEYS.GLOBAL_DASHBOARD(organizationId),
+      ),
+      this.cacheService.delPattern(
+        `insight:trend:global:*:${organizationId}:*`,
+      ),
+    ];
+    await Promise.all(promises);
   }
 }
