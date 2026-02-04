@@ -16,6 +16,7 @@ import { Request as ExpressRequest } from 'express';
 import {
   GlobalAttributesService,
   PaginatedResponse,
+  AllAttributesResponse,
 } from './global-attributes.service';
 import {
   CreateAssetStateDto,
@@ -44,6 +45,19 @@ export class GlobalAttributesController {
   constructor(
     private readonly globalAttributesService: GlobalAttributesService,
   ) {}
+
+  // ========== GET ALL ATTRIBUTES (CONSOLIDATED ENDPOINT) ==========
+  @UseGuards(JwtAuthGuard)
+  @Get('all/site/:siteId')
+  async getAllAttributes(
+    @Request() req: JwtRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query('search') search?: string,
+  ): Promise<AllAttributesResponse> {
+    return this.globalAttributesService.getAllAttributes(req.user.id, siteId, {
+      search,
+    });
+  }
 
   // ========== LOCATIONS ==========
   @UseGuards(JwtAuthGuard)

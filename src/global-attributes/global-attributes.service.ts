@@ -132,6 +132,19 @@ export interface PaginatedResponse<T> {
   };
 }
 
+export interface AllAttributesResponse {
+  message: string;
+  data: {
+    locations: Location[];
+    complianceStatuses: ComplianceStatus[];
+    healthStatuses: HealthStatus[];
+    assetStates: AssetState[];
+    criticalities: Criticality[];
+    categories: Category[];
+    departments: Department[];
+  };
+}
+
 interface PaginationDto {
   page?: number;
   limit?: number;
@@ -340,6 +353,70 @@ export class GlobalAttributesService {
       [AttributeType.DEPARTMENT]: this.departmentRepository,
     };
     return repos[type];
+  }
+
+  // ===== GET ALL ATTRIBUTES (CONSOLIDATED ENDPOINT) =====
+  async getAllAttributes(
+    userId: number,
+    siteId: number,
+    paginationDto?: PaginationDto,
+  ): Promise<AllAttributesResponse> {
+    await this.checkUserRole(userId, siteId);
+
+    const searchWhere = this.buildSearchWhere(paginationDto?.search);
+
+    // Fetch all attributes in parallel
+    const [
+      locations,
+      complianceStatuses,
+      healthStatuses,
+      assetStates,
+      criticalities,
+      categories,
+      departments,
+    ] = await Promise.all([
+      this.locationRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+      this.complianceStatusRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+      this.healthStatusRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+      this.assetStateRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+      this.criticalityRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { level: 'ASC' },
+      }),
+      this.categoryRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+      this.departmentRepository.find({
+        where: { siteId, isActive: true, ...searchWhere },
+        order: { createdAt: 'DESC' },
+      }),
+    ]);
+
+    return {
+      message: 'All attributes retrieved successfully',
+      data: {
+        locations,
+        complianceStatuses,
+        healthStatuses,
+        assetStates,
+        criticalities,
+        categories,
+        departments,
+      },
+    };
   }
 
   // ===== LOCATIONS =====
