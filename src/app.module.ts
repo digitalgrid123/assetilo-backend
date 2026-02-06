@@ -16,6 +16,7 @@ import { DepartmentModule } from './departments/department.module';
 import { PeopleModule } from './people/people.module';
 import { CacheModule } from './cache/cache.module';
 import { InsightModule } from './insight/insight.module';
+import { SeedModule } from './seed/seed.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { InsightModule } from './insight/insight.module';
     DepartmentModule,
     PeopleModule,
     CacheModule,
+    SeedModule,
   ],
   controllers: [AppController],
   providers: [AppService],
