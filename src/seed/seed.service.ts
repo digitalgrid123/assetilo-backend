@@ -970,46 +970,70 @@ export class SeedService {
       await this.siteMemberRepo.save(mainSiteMember);
       summary.siteMembers++;
 
-      // Seed 150+ Categories
+      // Seed 150+ Categories - Check for existing first
       const categories: Category[] = [];
       for (let j = 0; j < this.CATEGORIES.length; j++) {
-        const cat = this.categoryRepo.create({
-          name: this.CATEGORIES[j],
-          systemCode: `CAT-${savedSite.id}-${j + 1}`,
-          siteId: savedSite.id,
-          organizationId: org.id,
-          createdBy: user.id,
+        const existing = await this.categoryRepo.findOne({
+          where: { name: this.CATEGORIES[j], siteId: savedSite.id },
         });
-        categories.push(await this.categoryRepo.save(cat));
-        summary.categories++;
+
+        if (!existing) {
+          const cat = this.categoryRepo.create({
+            name: this.CATEGORIES[j],
+            systemCode: `CAT-${savedSite.id}-${j + 1}`,
+            siteId: savedSite.id,
+            organizationId: org.id,
+            createdBy: user.id,
+          });
+          categories.push(await this.categoryRepo.save(cat));
+          summary.categories++;
+        } else {
+          categories.push(existing);
+        }
       }
 
-      // Seed 150+ Locations
+      // Seed 150+ Locations - Check for existing first
       const locations: Location[] = [];
       for (let j = 0; j < this.LOCATIONS.length; j++) {
-        const loc = this.locationRepo.create({
-          name: this.LOCATIONS[j],
-          systemCode: `LOC-${savedSite.id}-${j + 1}`,
-          siteId: savedSite.id,
-          organizationId: org.id,
-          createdBy: user.id,
+        const existing = await this.locationRepo.findOne({
+          where: { name: this.LOCATIONS[j], siteId: savedSite.id },
         });
-        locations.push(await this.locationRepo.save(loc));
-        summary.locations++;
+
+        if (!existing) {
+          const loc = this.locationRepo.create({
+            name: this.LOCATIONS[j],
+            systemCode: `LOC-${savedSite.id}-${j + 1}`,
+            siteId: savedSite.id,
+            organizationId: org.id,
+            createdBy: user.id,
+          });
+          locations.push(await this.locationRepo.save(loc));
+          summary.locations++;
+        } else {
+          locations.push(existing);
+        }
       }
 
-      // Seed 150+ Departments
+      // Seed 150+ Departments - Check for existing first
       const departments: Department[] = [];
       for (let j = 0; j < this.DEPARTMENTS.length; j++) {
-        const dept = this.deptRepo.create({
-          name: this.DEPARTMENTS[j],
-          systemCode: `DEPT-${savedSite.id}-${j + 1}`,
-          siteId: savedSite.id,
-          organizationId: org.id,
-          createdBy: user.id,
+        const existing = await this.deptRepo.findOne({
+          where: { name: this.DEPARTMENTS[j], siteId: savedSite.id },
         });
-        departments.push(await this.deptRepo.save(dept));
-        summary.departments++;
+
+        if (!existing) {
+          const dept = this.deptRepo.create({
+            name: this.DEPARTMENTS[j],
+            systemCode: `DEPT-${savedSite.id}-${j + 1}`,
+            siteId: savedSite.id,
+            organizationId: org.id,
+            createdBy: user.id,
+          });
+          departments.push(await this.deptRepo.save(dept));
+          summary.departments++;
+        } else {
+          departments.push(existing);
+        }
       }
 
       // Get seeded attributes
