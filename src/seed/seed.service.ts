@@ -75,27 +75,136 @@ export class SeedService {
   ) {}
 
   private ASSET_NAMES = [
+    // Laptops & Computers
     'Dell Latitude 5520 Laptop',
-    'HP LaserJet Pro Printer',
+    'HP LaserJet Pro M479fdw Printer',
     'Toyota Forklift 8FD25',
-    'Cisco Catalyst Switch 2960',
-    'Lenovo ThinkPad X1 Carbon',
-    'Xerox VersaLink Copier',
+    'Cisco Catalyst Switch 2960-X',
+    'Lenovo ThinkPad X1 Carbon Gen 10',
+    'Xerox VersaLink C7025 Copier',
     'CAT Telehandler TH514C',
     'Dell OptiPlex 7090 Desktop',
-    'Epson EcoTank Printer',
-    'Hyster Pallet Jack W40Z',
-    'MacBook Pro 16-inch',
-    'Samsung Galaxy Tablet',
-    'Canon ImageRunner Copier',
-    'Milwaukee Cordless Drill',
-    'Bosch Angle Grinder',
-    'DeWalt Circular Saw',
-    'Makita Impact Driver',
-    'Festool Track Saw',
-    'Hilti Rotary Hammer',
-    'Ryobi Miter Saw',
-    'Stanley Toolbox Set',
+    'Epson EcoTank Pro ET-5850 Printer',
+    'Hyster H50FT Forklift',
+    'MacBook Pro 16-inch M2 Max',
+    'Samsung Galaxy Tab S8 Ultra',
+    'Canon imagePRESS C910 Copier',
+    'Milwaukee M18 Cordless Drill',
+    'Bosch GWS 18V-125 Angle Grinder',
+    'DeWalt DCS391D2 Circular Saw',
+    'Makita DTD154Z Impact Driver',
+    'Festool TS 55 REQ Track Saw',
+    'Hilti TE 3000-AVR Rotary Hammer',
+    'Ryobi ZRTS2000 Miter Saw',
+    'Stanley FATMAX Toolbox Set',
+    'HP ProDesk 600 G9 Desktop',
+    'Asus ProArt PA147CDV Monitor',
+    'Logitech MX Master 3S Mouse',
+    'Corsair K95 Platinum Mechanical Keyboard',
+    'APC Smart-UPS 1500VA',
+    'Netgear MS60 Mesh Router System',
+    'Western Digital WD Red 8TB NAS Drive',
+    'EVGA 750W Gold Power Supply',
+    'Corsair Hydro Series H150i Elite Cooler',
+    'Asus ROG STRIX RTX 4090 Graphics Card',
+    'Samsung 990 Pro 4TB NVMe SSD',
+    'G.Skill Trident Z5 RGB 64GB RAM',
+    'NZXT H7 Flow RGB Case',
+    'LG 38UP550-W UltraWide Monitor',
+    'BenQ PD3200U Professional Monitor',
+    'Dell P2723DE 27-inch Monitor',
+    'Eaton 5PX 3000VA UPS',
+    'Schneider Electric Easy UPS 3M',
+    'Tripplite SmartRack Enclosure 42U',
+    'Panduit Copper Patch Panel Cat6A',
+    'Commscope Cat6A Cabling System',
+    'Ubiquiti UniFi 6 Enterprise Access Point',
+    'Fortinet FortiGate 100D Firewall',
+    'Palo Alto Networks PA-5220 Firewall',
+    'Juniper SRX340 Security Gateway',
+    'F5 BIG-IP i5600 Load Balancer',
+    'Citrix NetScaler VPX',
+    'Arista DCS-7050SX3-48C10G Switch',
+    'Cumulus Linux Based Switch',
+    'Mellanox ConnectX-7 NIC Card',
+    'Intel Optane Persistent Memory 100.48GB',
+    'AMD EPYC 7513 Processor',
+    'Intel Xeon Platinum 8490H Processor',
+    'Supermicro X13SEI-TN4R Server',
+    'HPE ProLiant DL580 Gen11 Server',
+    'Dell PowerEdge R7615 Server',
+    'Lenovo ThinkSystem SR645 Server',
+    'Huawei TaiShan 5280 ARM Server',
+    'Fujitsu PRIMERGY RX2540 M6 Server',
+    'IBM Power E1050 Server',
+    'Oracle SPARC M8 Server',
+    'NetApp AFF A900 Storage System',
+    'Pure Storage FlashArray//X NVMe Array',
+    'Dell EMC Unity XT Storage',
+    'HPE Alletra Storage',
+    'Hitachi VSP 5000 Series Storage',
+    'Kaminario K2 All-Flash Array',
+    'QNAP TVS-h474 NAS 4-Bay',
+    'Synology DS3622xs NAS System',
+    'Buffalo TeraStation 7120r NAS',
+    'Drobo B810N Storage Array',
+    'Seagate Exos X18 18TB HDD',
+    'WD Red Pro 16TB NAS Drive',
+    'Toshiba Enterprise MG11 Series 14TB',
+    'Crucial P5 Plus 2TB SSD',
+    'Samsung 870 QVO 4TB SSD',
+    'Kingston KC3000 2TB NVMe',
+    'Intel 670p 2TB QLC SSD',
+    'Micron 5210 ION 7.68TB Enterprise SSD',
+    'Kioxia XG7 1.6TB Enterprise SSD',
+    'SK Hynix Platinum P41 1TB',
+    'Transcend StoreJet 25M3 2TB External',
+    'LaCie Rugged RAID 4TB External',
+    'G-Technology G-DRIVE Pro 8TB External',
+    'OWC Mercury Elite Pro 6TB',
+    'Samsung T7 Shield 4TB Portable SSD',
+    'SanDisk Extreme PRO 4TB Portable SSD',
+    'Seagate Barracuda Pro 12TB Desktop',
+    'WD Blue 10TB Desktop Drive',
+    'Corsair MP600 GS 2TB Gaming SSD',
+    'Sabrent Rocket 4 Plus 8TB NVMe',
+    'XPG Spectrix S50 Lite 2TB RGB',
+    'Patriot Viper Steel 1TB NVMe',
+    'PNY XLR8 CS3040 2TB SSD',
+    'ADATA XPG SX8200 Pro 2TB',
+    'Kingston HyperX Fury 960GB SSD',
+    'Crucial MX500 2TB SATA SSD',
+    'Samsung 990 EVO 2TB NVMe',
+    'Toshiba RC100 500GB NVMe',
+    'Seagate SSD FireCuda 530 1TB',
+    'WD Black SN850X 2TB Gaming SSD',
+    'Gigabyte AORUS NVMe Gen4 2TB',
+    'MSI Spatium M570 Frozr 2TB NVMe',
+    'ASUS TUF Gaming S11 1TB',
+    'Corsair Force MP600 Extreme 4TB',
+    'SK Hynix Platinum P42 2TB NVMe',
+    'Kioxia EXCERIA 2TB NVMe',
+    'Transcend 220S 512GB SSD',
+    'Mushkin Enhanced Pilot-E 1TB',
+    'Team MP34 1TB NVMe Drive',
+    'Goodram IRDM Pro 1TB',
+    'JMicron JM7 512GB SSD',
+    'Realtek NVMe Controller 256GB',
+    'SiS Xabre 400 Graphics Card',
+    'Matrox Millennium Graphics Card',
+    '3DLabs Wildcat Pro GPU',
+    'NVIDIA Quadro RTX 6000 Professional GPU',
+    'AMD Radeon Pro W6900X Professional GPU',
+    'Intel Arc A770 16GB Discrete GPU',
+    'Nvidia GeForce RTX 4090 Gaming GPU',
+    'AMD Radeon RX 7900 XTX Gaming GPU',
+    'Intel Arc A750 8GB Gaming GPU',
+    'Nvidia GeForce RTX 4070 Super GPU',
+    'AMD Radeon RX 6800 XT GPU',
+    'Nvidia RTX 2080 Ti Graphics Card',
+    'AMD Radeon VII Graphics Card',
+    'Nvidia Titan RTX Graphics Card',
+    'Nvidia GeForce Titan V Graphics Card',
   ];
 
   private CATEGORIES = [
@@ -151,6 +260,19 @@ export class SeedService {
     'Bosch',
     'DeWalt',
     'Makita',
+    'Samsung',
+    'LG',
+    'ASUS',
+    'Corsair',
+    'Nvidia',
+    'AMD',
+    'Intel',
+    'Seagate',
+    'Western Digital',
+    'Kingston',
+    'Crucial',
+    'Netgear',
+    'Ubiquiti',
   ];
 
   private SITE_NAMES = [
@@ -159,22 +281,20 @@ export class SeedService {
     'Production Facility',
   ];
 
-  private DEMO_PEOPLE_NAMES = [
-    'John Smith',
-    'Jane Doe',
-    'Michael Johnson',
-    'Sarah Williams',
-    'David Brown',
-    'Emma Davis',
-    'James Wilson',
-    'Olivia Martinez',
-  ];
-
-  private SITE_MEMBER_ROLES = [
-    SiteMemberRole.SITE_ADMIN,
-    SiteMemberRole.ASSET_OPERATOR,
-    SiteMemberRole.GENERAL_USER,
-  ];
+  private PRICE_RANGES: Record<string, { min: number; max: number }> = {
+    'IT Equipment': { min: 200, max: 5000 },
+    'Office Equipment': { min: 300, max: 8000 },
+    'Heavy Machinery': { min: 5000, max: 50000 },
+    'Network Devices': { min: 500, max: 15000 },
+    Furniture: { min: 100, max: 2000 },
+    Vehicles: { min: 10000, max: 80000 },
+    'Power Tools': { min: 100, max: 1500 },
+    'Hand Tools': { min: 20, max: 500 },
+    'Safety Equipment': { min: 50, max: 2000 },
+    'HVAC Systems': { min: 2000, max: 25000 },
+    Lighting: { min: 50, max: 1000 },
+    'Security Systems': { min: 1000, max: 10000 },
+  };
 
   async seedDemoData(email: string) {
     const user = await this.userRepo.findOne({ where: { email } });
@@ -219,7 +339,7 @@ export class SeedService {
       // Seed default attributes
       await this.defaultSeeder.seedAllDefaults(savedSite.id, org.id, user.id);
 
-      // Create Site Members (People for this site)
+      // Create Site Members - only use authenticated user
       const siteMembers: SiteMember[] = [];
 
       // Add the main user as a site member with SITE_ADMIN role
@@ -233,31 +353,6 @@ export class SeedService {
       });
       siteMembers.push(await this.siteMemberRepo.save(mainSiteMember));
       summary.siteMembers++;
-
-      // Add demo people as site members (3-5 additional people per site)
-      // These will have userId = null since they're not actual users
-      const additionalPeopleCount = 3 + Math.floor(Math.random() * 3);
-      for (let p = 0; p < additionalPeopleCount; p++) {
-        const personName =
-          this.DEMO_PEOPLE_NAMES[p % this.DEMO_PEOPLE_NAMES.length];
-        const randomRole =
-          this.SITE_MEMBER_ROLES[
-            Math.floor(Math.random() * this.SITE_MEMBER_ROLES.length)
-          ];
-
-        const siteMember = this.siteMemberRepo.create({
-          userId: null, // Demo person not linked to actual user
-          siteId: savedSite.id,
-          email: `${personName.toLowerCase().replace(' ', '.')}@demo.example.com`,
-          role: randomRole,
-          status: InvitationStatus.ACTIVE,
-          dateJoined: new Date(),
-        });
-
-        const savedMember = await this.siteMemberRepo.save(siteMember);
-        siteMembers.push(savedMember);
-        summary.siteMembers++;
-      }
 
       // Seed Categories
       const categories: Category[] = [];
@@ -315,41 +410,45 @@ export class SeedService {
         where: { siteId: savedSite.id },
       });
 
-      // Seed 15-25 Assets - SPREAD DATES ACROSS 30 DAYS FOR INSIGHT GRAPHS
-      const assetCount = 15 + Math.floor(Math.random() * 11);
+      // Seed 50 Assets per site (150 total across 3 sites) - SPREAD DATES ACROSS 90 DAYS
+      const assetCount = 50;
       const assets: Asset[] = [];
+
       for (let j = 0; j < assetCount; j++) {
-        // Spread asset creation dates over past 30 days
-        const daysAgo = Math.floor((j / assetCount) * 30);
+        // Spread asset creation dates over past 90 days
+        const daysAgo = Math.floor((j / assetCount) * 90);
         const createdAtDate = new Date();
         createdAtDate.setDate(createdAtDate.getDate() - daysAgo);
 
-        // Randomly assign to a site member
-        const assignedMember =
-          siteMembers[Math.floor(Math.random() * siteMembers.length)];
-        const maintainedMember =
-          siteMembers[Math.floor(Math.random() * siteMembers.length)];
+        // Get a category for this asset to determine price range
+        const category = categories[j % categories.length];
+        const priceRange: { min: number; max: number } = this.PRICE_RANGES[
+          category.name
+        ] ?? { min: 500, max: 10000 };
+
+        // Calculate realistic prices based on category
+        const purchaseCost = this.randomBetween(priceRange.min, priceRange.max);
+        const currentValue = purchaseCost * (0.6 + Math.random() * 0.35); // 60-95% of purchase price
 
         const asset = this.assetRepo.create({
           name: this.ASSET_NAMES[j % this.ASSET_NAMES.length],
-          assetTagId: `ASSET-${savedSite.id}-${String(j + 1).padStart(4, '0')}`,
-          description: `Asset in good operational condition`,
-          purchaseDate: this.randomDate(-365, -30),
-          purchaseCost: 1000 + Math.random() * 9000,
-          currentValue: 500 + Math.random() * 8000,
+          assetTagId: `ASSET-${savedSite.id}-${String(j + 1).padStart(5, '0')}`,
+          description: `${category.name} - Asset in operational condition`,
+          purchaseDate: this.randomDate(-730, -60),
+          purchaseCost: Math.round(purchaseCost * 100) / 100,
+          currentValue: Math.round(currentValue * 100) / 100,
           brand: this.BRANDS[Math.floor(Math.random() * this.BRANDS.length)],
-          model: `Model-${Math.floor(Math.random() * 1000)}`,
-          serialNumber: `SN-${Date.now()}-${j}`,
-          warrantyExpiry: this.randomDate(30, 730),
-          lastMaintenanceDate: this.randomDate(-60, -5),
-          nextMaintenanceDate: this.randomDate(5, 90),
+          model: `Model-${String(Math.floor(Math.random() * 5000)).padStart(4, '0')}`,
+          serialNumber: `SN-${Date.now()}-${j}-${String(Math.random()).slice(2, 8)}`,
+          warrantyExpiry: this.randomDate(30, 1095),
+          lastMaintenanceDate: this.randomDate(-90, -5),
+          nextMaintenanceDate: this.randomDate(5, 180),
           maintenanceScheduleFrequency: this.randomEnum(
             MaintenanceScheduleFrequency,
           ),
-          maintenanceUpToDate: Math.random() > 0.3,
+          maintenanceUpToDate: Math.random() > 0.25,
           failureProbability: Math.floor(Math.random() * 100),
-          categoryId:
-            categories[Math.floor(Math.random() * categories.length)].id,
+          categoryId: category.id,
           locationId:
             locations[Math.floor(Math.random() * locations.length)].id,
           departmentId:
@@ -365,8 +464,8 @@ export class SeedService {
             assetStates[Math.floor(Math.random() * assetStates.length)].id,
           criticalityId:
             criticalities[Math.floor(Math.random() * criticalities.length)].id,
-          assignedToId: assignedMember.userId, // Can be null for demo people
-          maintainedById: maintainedMember.userId, // Can be null for demo people
+          assignedToId: user.id,
+          maintainedById: user.id,
           siteId: savedSite.id,
           organizationId: org.id,
           createdBy: user.id,
@@ -394,95 +493,139 @@ export class SeedService {
         });
         summary.auditLogs++;
 
-        // 1-2 Documents
-        for (let d = 0; d < 1 + Math.floor(Math.random() * 2); d++) {
+        // 1-3 Documents per asset
+        for (let d = 0; d < 1 + Math.floor(Math.random() * 3); d++) {
+          const docTypes = [
+            'Manual',
+            'Warranty',
+            'Certificate',
+            'Specification',
+          ];
+          const docType = docTypes[d % docTypes.length];
+
           await this.docRepo.save({
             assetId: savedAsset.id,
             type: DocumentType.DOCUMENT,
-            name: `Manual-${d + 1}.pdf`,
-            url: `https://example.com/docs/manual-${savedAsset.id}-${d}.pdf`,
-            description: 'User manual',
+            name: `${docType}-${d + 1}.pdf`,
+            url: `https://documents.example.com/${savedAsset.id}/${docType.toLowerCase()}-${d}.pdf`,
+            description: `${docType} documentation for ${savedAsset.name}`,
             mimeType: 'application/pdf',
-            fileSize: Math.floor(Math.random() * 5000000),
+            fileSize: Math.floor(Math.random() * 10000000) + 500000,
             uploadedBy: user.id,
           });
           summary.documents++;
         }
 
-        // 1 Update
-        await this.updateRepo.save({
-          assetId: savedAsset.id,
-          content: 'Initial setup completed. Asset is operational.',
-          createdBy: user.id,
-        });
-        summary.updates++;
+        // 2-4 Updates per asset
+        const updateMessages = [
+          'Initial setup completed. Asset is operational.',
+          'Scheduled maintenance performed successfully.',
+          'Minor repairs completed. Asset functioning normally.',
+          'Software updated to latest version.',
+          'Hardware inspection completed with no issues found.',
+          'Calibration performed and verified.',
+          'Battery replaced due to degradation.',
+          'Preventive maintenance completed ahead of schedule.',
+        ];
+
+        for (let u = 0; u < 2 + Math.floor(Math.random() * 3); u++) {
+          await this.updateRepo.save({
+            assetId: savedAsset.id,
+            content:
+              updateMessages[Math.floor(Math.random() * updateMessages.length)],
+            createdBy: user.id,
+          });
+          summary.updates++;
+        }
       }
 
-      // Seed 4-6 Issues
-      for (let j = 0; j < 4 + Math.floor(Math.random() * 3); j++) {
+      // Seed 8-15 Issues per site
+      const issueNames = [
+        'Overheating detected',
+        'Battery degradation',
+        'Screen flickering intermittently',
+        'Network connectivity issues',
+        'Software crashes on startup',
+        'Physical damage to casing',
+        'Loud noise during operation',
+        'Performance degradation',
+        'Memory leak detected',
+        'Power cycling issues',
+      ];
+
+      for (let j = 0; j < 8 + Math.floor(Math.random() * 8); j++) {
         const asset = assets[Math.floor(Math.random() * assets.length)];
-        const reportedMember =
-          siteMembers[Math.floor(Math.random() * siteMembers.length)];
-        const maintainedMember =
-          siteMembers[Math.floor(Math.random() * siteMembers.length)];
 
         await this.issueRepo.save({
           assetId: asset.id,
-          name: `Issue: ${['Overheating', 'Battery failure', 'Screen flickering', 'Network disconnect', 'Software crash'][j % 5]}`,
-          description: 'Reported by operator during routine check',
+          name: issueNames[j % issueNames.length],
+          description: 'Issue reported by operator during routine inspection',
           reportedDate: this.randomDate(-30, 0),
           status: this.randomEnum(IssueStatus),
-          reportedBy: reportedMember.userId || user.id,
+          reportedBy: user.id,
           createdBy: user.id,
-          maintainedBy: maintainedMember.userId || null,
+          maintainedBy: user.id,
         });
         summary.issues++;
       }
 
-      // Seed 8-12 Tasks
-      for (let j = 0; j < 8 + Math.floor(Math.random() * 5); j++) {
+      // Seed 15-25 Tasks per site
+      const taskNames = [
+        'Monthly Inspection',
+        'Replace Battery',
+        'Software Update',
+        'Clean Filters',
+        'Calibration Check',
+        'Oil Change',
+        'Safety Review',
+        'Performance Testing',
+        'Firmware Upgrade',
+        'Preventive Maintenance',
+      ];
+
+      for (let j = 0; j < 15 + Math.floor(Math.random() * 11); j++) {
         const asset = assets[Math.floor(Math.random() * assets.length)];
-        const assignedMember =
-          siteMembers[Math.floor(Math.random() * siteMembers.length)];
 
         await this.taskRepo.save({
           siteId: savedSite.id,
           assetId: asset.id,
-          name: `Task: ${['Monthly Inspection', 'Replace Battery', 'Software Update', 'Clean Filters', 'Calibration Check'][j % 5]}`,
-          description: 'Scheduled maintenance task',
-          assignedToId: assignedMember.userId || user.id,
+          name: taskNames[j % taskNames.length],
+          description: `Scheduled maintenance task for ${asset.name}`,
+          assignedToId: user.id,
           status: this.randomEnum(TaskStatus),
           priority: this.randomEnum(TaskPriority),
-          dueDate: this.randomDate(-10, 30),
+          dueDate: this.randomDate(-10, 60),
           sourceType: TaskSourceType.MAINTENANCE_SCHEDULE,
           createdBy: user.id,
         });
         summary.tasks++;
       }
 
-      // Seed 2 Notes
-      for (let j = 0; j < 2; j++) {
+      // Seed 5 Notes per site
+      for (let j = 0; j < 5; j++) {
         await this.noteRepo.save({
           userId: user.id,
           siteId: savedSite.id,
-          title: `Note ${j + 1} - ${this.SITE_NAMES[i - 1]}`,
-          content: 'This is a demo note created for testing purposes.',
+          title: `${this.SITE_NAMES[i - 1]} - Note ${j + 1}`,
+          content: `Important note about ${this.SITE_NAMES[i - 1]} operations and asset management procedures.`,
           createdBy: user.id,
         });
         summary.notes++;
       }
 
-      // Seed 3 Activity Logs
-      for (let j = 0; j < 3; j++) {
+      // Seed 8 Activity Logs per site
+      const activityTypes = [
+        PersonActivityType.ASSET_ASSIGNED,
+        PersonActivityType.TASK_COMPLETED,
+        PersonActivityType.LOGIN,
+      ];
+
+      for (let j = 0; j < 8; j++) {
         await this.activityRepo.save({
           userId: user.id,
           siteId: savedSite.id,
-          actionType: [
-            PersonActivityType.ASSET_ASSIGNED,
-            PersonActivityType.TASK_COMPLETED,
-            PersonActivityType.LOGIN,
-          ][j],
-          description: `Activity log ${j + 1}`,
+          actionType: activityTypes[j % activityTypes.length],
+          description: `Activity log entry ${j + 1} - ${this.SITE_NAMES[i - 1]}`,
           performedBy: user.id,
         });
         summary.activityLogs++;
@@ -497,6 +640,10 @@ export class SeedService {
     const days = minDays + Math.random() * (maxDays - minDays);
     date.setDate(date.getDate() + days);
     return date;
+  }
+
+  private randomBetween(min: number, max: number): number {
+    return min + Math.random() * (max - min);
   }
 
   private randomEnum<T extends Record<string, string | number>>(
