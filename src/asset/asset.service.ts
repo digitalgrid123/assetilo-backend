@@ -822,8 +822,10 @@ export class AssetService {
       });
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
+    query = query.orderBy('asset.createdAt', 'DESC');
+
     const [assets, total] = await query
-      .orderBy('asset.createdAt', 'DESC')
       .skip(skip)
       .take(limit)
       .getManyAndCount();
@@ -1790,6 +1792,7 @@ export class AssetService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [documents, total] = await query
       .orderBy('document.createdAt', 'DESC')
       .skip(skip)
@@ -1907,6 +1910,7 @@ export class AssetService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1998,6 +2002,7 @@ export class AssetService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -2078,6 +2083,7 @@ export class AssetService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [updates, total] = await query
       .orderBy('update.createdAt', 'DESC')
       .skip(skip)
@@ -2208,6 +2214,7 @@ export class AssetService {
       });
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)

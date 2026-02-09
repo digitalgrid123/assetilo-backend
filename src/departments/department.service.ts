@@ -196,6 +196,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [departments, total] = await query
       .orderBy('department.createdAt', 'DESC')
       .skip(skip)
@@ -432,6 +433,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [assets, total] = await query
       .orderBy('asset.createdAt', 'DESC')
       .skip(skip)
@@ -709,6 +711,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -836,6 +839,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)
@@ -995,6 +999,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1137,6 +1142,7 @@ export class DepartmentService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)

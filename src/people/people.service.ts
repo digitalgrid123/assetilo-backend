@@ -645,6 +645,7 @@ export class PeopleService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     query = query.orderBy('asset.createdAt', 'DESC');
 
     let assets: Asset[];
@@ -804,8 +805,10 @@ export class PeopleService {
       });
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first (secondary sort by dueDate ASC for priority)
     const [tasks, total] = await query
-      .orderBy('task.dueDate', 'ASC')
+      .orderBy('task.createdAt', 'DESC')
+      .addOrderBy('task.dueDate', 'ASC')
       .skip(skip)
       .take(validLimit)
       .getManyAndCount();
@@ -1002,6 +1005,7 @@ export class PeopleService {
       .where('log.userId = :personId', { personId })
       .andWhere('log.siteId = :siteId', { siteId });
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1082,6 +1086,7 @@ export class PeopleService {
       );
     }
 
+    // ✅ ORDER BY createdAt DESC to show latest first
     const [notes, total] = await query
       .orderBy('note.createdAt', 'DESC')
       .skip(skip)
