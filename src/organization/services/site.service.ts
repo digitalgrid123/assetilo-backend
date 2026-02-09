@@ -273,7 +273,7 @@ export class SiteService {
     page?: number,
     limit?: number,
     search?: string,
-    fields?: string, // Add this parameter
+    fields?: string,
   ) {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
@@ -315,6 +315,9 @@ export class SiteService {
         query = query.select(validFields.map((f) => `site.${f}`));
       }
     }
+
+    // Order by createdAt descending to show latest first
+    query = query.orderBy('site.createdAt', 'DESC');
 
     // Check if pagination parameters are provided
     const shouldPaginate = page !== undefined && limit !== undefined;
@@ -1259,6 +1262,7 @@ export class SiteService {
       .andWhere('member.status = :status', { status: InvitationStatus.ACTIVE })
       .leftJoinAndSelect('site.organization', 'organization')
       .leftJoinAndSelect('site.members', 'allMembers')
+      .orderBy('site.createdAt', 'DESC')
       .getMany();
 
     return { sites };
