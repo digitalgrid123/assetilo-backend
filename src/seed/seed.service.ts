@@ -1280,6 +1280,24 @@ export class SeedService {
     return { message: 'Demo data seeded successfully', summary };
   }
 
+  async updateDemoDataRoles(email: string) {
+    const user = await this.userRepo.findOne({ where: { email } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Update all site members for this user to SUPER_ADMIN
+    const result = await this.siteMemberRepo.update(
+      { userId: user.id },
+      { role: SiteMemberRole.SUPERADMIN },
+    );
+
+    return {
+      message: 'Roles updated to SUPER_ADMIN successfully',
+      affectedRows: result.affected,
+    };
+  }
+
   private randomDate(minDays: number, maxDays: number): Date {
     const date = new Date();
     const days = minDays + Math.random() * (maxDays - minDays);
