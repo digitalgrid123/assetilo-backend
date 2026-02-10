@@ -142,10 +142,13 @@ export class InsightService {
   }
 
   /**
-   * Calculate health metrics for assets
+   * ✅ FIXED: Calculate health metrics for assets
+   * Now uses AssetState for Lost/Missing instead of HealthStatus
+   * Handles both single-site and multi-site scenarios
    */
   private async calculateHealthMetrics(
     assetIds: number[],
+    siteIds?: number[], // Optional: for multi-site (global) metrics
   ): Promise<AssetMetrics> {
     const total = assetIds.length;
 
@@ -178,13 +181,44 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    const lostMissingIds = healthStatuses
-      .filter((h) =>
-        ['lost', 'missing', 'disposed', 'decommissioned'].some((keyword) =>
-          h.name.toLowerCase().includes(keyword),
-        ),
-      )
-      .map((h) => h.id);
+    // ✅ FIX: Get lost/missing from AssetState
+    // Fetch asset states for the relevant sites
+    let assetStates: AssetState[] = [];
+
+    if (siteIds && siteIds.length > 0) {
+      // Multi-site scenario (global metrics)
+      assetStates = await this.assetStateRepository.find({
+        where: { siteId: In(siteIds), isActive: true },
+      });
+    } else {
+      // Single-site scenario - get siteId from first asset
+      const firstAsset =
+        assetIds.length > 0
+          ? await this.assetRepository.findOne({
+              where: { id: assetIds[0] },
+              select: ['siteId'],
+            })
+          : null;
+
+      if (firstAsset?.siteId) {
+        assetStates = await this.assetStateRepository.find({
+          where: { siteId: firstAsset.siteId, isActive: true },
+        });
+      }
+    }
+
+    const lostMissingStateIds = assetStates
+      .filter((s) => {
+        const nameLower = s.name.toLowerCase();
+        return (
+          nameLower.includes('lost') ||
+          nameLower.includes('missing') ||
+          nameLower.includes('disposed') ||
+          nameLower.includes('decommissioned') ||
+          nameLower === 'lost/missing'
+        );
+      })
+      .map((s) => s.id);
 
     const goodHealthCount = await this.assetRepository.count({
       where: {
@@ -200,40 +234,48 @@ export class InsightService {
       },
     });
 
+    // ✅ FIX: Count lost/missing using assetStateId instead of healthStatusId
     const lostMissingCount = await this.assetRepository.count({
       where: {
         id: In(assetIds),
-        healthStatusId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
+        assetStateId: In(
+          lostMissingStateIds.length > 0 ? lostMissingStateIds : [-1],
+        ),
       },
     });
 
-    // Get first asset to get siteId for compliance calculation
-    const firstAsset =
-      assetIds.length > 0
-        ? await this.assetRepository.findOne({
-            where: { id: assetIds[0] },
-            select: ['siteId'],
-          })
-        : null;
+    // Get compliance statuses for the relevant sites
+    let complianceStatuses: ComplianceStatus[] = [];
 
-    const siteId = firstAsset?.siteId;
-
-    const compliantStatusIds: number[] = [];
-    if (siteId) {
-      const complianceStatuses = await this.complianceStatusRepository.find({
-        where: { siteId, isActive: true },
+    if (siteIds && siteIds.length > 0) {
+      // Multi-site scenario
+      complianceStatuses = await this.complianceStatusRepository.find({
+        where: { siteId: In(siteIds), isActive: true },
       });
+    } else {
+      // Single-site scenario
+      const firstAsset =
+        assetIds.length > 0
+          ? await this.assetRepository.findOne({
+              where: { id: assetIds[0] },
+              select: ['siteId'],
+            })
+          : null;
 
-      for (const cs of complianceStatuses) {
-        if (
-          ['compliant', 'approved', 'passed', 'conforming'].some((keyword) =>
-            cs.name.toLowerCase().includes(keyword),
-          )
-        ) {
-          compliantStatusIds.push(cs.id);
-        }
+      if (firstAsset?.siteId) {
+        complianceStatuses = await this.complianceStatusRepository.find({
+          where: { siteId: firstAsset.siteId, isActive: true },
+        });
       }
     }
+
+    const compliantStatusIds = complianceStatuses
+      .filter((cs) =>
+        ['compliant', 'approved', 'passed', 'conforming'].some((keyword) =>
+          cs.name.toLowerCase().includes(keyword),
+        ),
+      )
+      .map((cs) => cs.id);
 
     const compliantCount = await this.assetRepository.count({
       where: {
@@ -571,7 +613,8 @@ export class InsightService {
   }
 
   /**
-   * Get lost/missing assets trend
+   * ✅ FIXED: Get lost/missing assets trend
+   * Now uses AssetState instead of HealthStatus
    */
   private async getLostMissingTrendData(
     siteId: number,
@@ -581,20 +624,29 @@ export class InsightService {
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const healthStatuses = await this.healthStatusRepository.find();
-    const lostMissingIds = healthStatuses
-      .filter((h) =>
-        ['lost', 'missing', 'disposed', 'decommissioned'].some((keyword) =>
-          h.name.toLowerCase().includes(keyword),
-        ),
-      )
-      .map((h) => h.id);
+    // ✅ FIX: Get from AssetState for this specific site
+    const assetStates = await this.assetStateRepository.find({
+      where: { siteId, isActive: true },
+    });
+
+    const lostMissingIds = assetStates
+      .filter((s) => {
+        const nameLower = s.name.toLowerCase();
+        return (
+          nameLower.includes('lost') ||
+          nameLower.includes('missing') ||
+          nameLower.includes('disposed') ||
+          nameLower.includes('decommissioned') ||
+          nameLower === 'lost/missing'
+        );
+      })
+      .map((s) => s.id);
 
     const assets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
-        healthStatusId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
+        assetStateId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
         createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
@@ -805,7 +857,7 @@ export class InsightService {
     });
 
     const assetIds = allAssets.map((a) => a.id);
-    const assetMetrics = await this.calculateHealthMetrics(assetIds);
+    const assetMetrics = await this.calculateHealthMetrics(assetIds, siteIds); // Pass siteIds for multi-site metrics
 
     const siteUtilizations = await Promise.all(
       sites.map((site) => this.getSiteUtilization(site.id)),
@@ -1261,7 +1313,8 @@ export class InsightService {
   }
 
   /**
-   * Get global lost/missing trend
+   * ✅ FIXED: Get global lost/missing trend
+   * Now uses AssetState instead of HealthStatus
    */
   async getGlobalLostMissingTrend(
     userId: number,
@@ -1289,14 +1342,24 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
-    const healthStatuses = await this.healthStatusRepository.find();
-    const lostMissingIds = healthStatuses
-      .filter((h) =>
-        ['lost', 'missing', 'disposed', 'decommissioned'].some((keyword) =>
-          h.name.toLowerCase().includes(keyword),
-        ),
-      )
-      .map((h) => h.id);
+
+    // ✅ FIX: Get from AssetState for all sites in the organization
+    const assetStates = await this.assetStateRepository.find({
+      where: { siteId: In(siteIds), isActive: true },
+    });
+
+    const lostMissingIds = assetStates
+      .filter((s) => {
+        const nameLower = s.name.toLowerCase();
+        return (
+          nameLower.includes('lost') ||
+          nameLower.includes('missing') ||
+          nameLower.includes('disposed') ||
+          nameLower.includes('decommissioned') ||
+          nameLower === 'lost/missing'
+        );
+      })
+      .map((s) => s.id);
 
     const endDate = new Date();
     const startDate = new Date();
@@ -1306,7 +1369,7 @@ export class InsightService {
       where: {
         siteId: In(siteIds),
         isActive: true,
-        healthStatusId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
+        assetStateId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
         createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
