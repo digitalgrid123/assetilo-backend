@@ -68,59 +68,11 @@ export class AuthService {
     );
   }
 
-  private setAuthCookie(
-    res: Response,
-    accessToken: string,
-    refreshToken: string,
-    onboardingCompleted?: boolean,
-    isWelcomeCompleted?: boolean,
-  ) {
+  // ✅ FIXED: Centralized cookie options helper
+  private getCookieOptions(): CookieOptions {
     const isProduction = process.env.NODE_ENV === 'production';
 
-    const baseCookieOptions: CookieOptions = {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: isProduction ? 'none' : 'lax',
-      path: '/',
-    };
-
-    const cookieOptions: CookieOptions = isProduction
-      ? {
-          ...baseCookieOptions,
-          domain: '.assetilo.com',
-          sameSite: 'none',
-          secure: true,
-        }
-      : baseCookieOptions;
-
-    res.cookie('accessToken', accessToken, {
-      ...cookieOptions,
-      maxAge: 15 * 60 * 1000,
-    });
-
-    res.cookie('refreshToken', refreshToken, {
-      ...cookieOptions,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
-    if (onboardingCompleted !== undefined) {
-      res.cookie('_onboarding_complete', String(onboardingCompleted), {
-        ...cookieOptions,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-    }
-
-    if (isWelcomeCompleted !== undefined) {
-      res.cookie('_welcome_complete', String(isWelcomeCompleted), {
-        ...cookieOptions,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-    }
-  }
-
-  private clearAuthCookie(res: Response) {
-    const isProduction = process.env.NODE_ENV === 'production';
-    const cookieOptions: CookieOptions = {
+    const options: CookieOptions = {
       httpOnly: true,
       secure: isProduction,
       sameSite: isProduction ? 'none' : 'lax',
@@ -128,8 +80,61 @@ export class AuthService {
     };
 
     if (isProduction) {
-      cookieOptions.domain = '.assetilo.com';
+      options.domain = '.assetilo.com';
     }
+
+    return options;
+  }
+
+  private setAuthCookie(
+    res: Response,
+    accessToken: string,
+    refreshToken: string,
+    onboardingCompleted?: boolean,
+    isWelcomeCompleted?: boolean,
+  ) {
+    // ✅ FIXED: Use consistent cookie options
+    const cookieOptions = this.getCookieOptions();
+
+    console.log('[COOKIE] Setting auth cookies', {
+      environment: process.env.NODE_ENV,
+      cookieOptions,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.cookie('accessToken', accessToken, {
+      ...cookieOptions,
+      maxAge: 15 * 60 * 1000, // 15 minutes
+    });
+
+    res.cookie('refreshToken', refreshToken, {
+      ...cookieOptions,
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    });
+
+    if (onboardingCompleted !== undefined) {
+      res.cookie('_onboarding_complete', String(onboardingCompleted), {
+        ...cookieOptions,
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      });
+    }
+
+    if (isWelcomeCompleted !== undefined) {
+      res.cookie('_welcome_complete', String(isWelcomeCompleted), {
+        ...cookieOptions,
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      });
+    }
+  }
+
+  private clearAuthCookie(res: Response) {
+    // ✅ FIXED: Use consistent cookie options for clearing
+    const cookieOptions = this.getCookieOptions();
+
+    console.log('[COOKIE] Clearing auth cookies', {
+      environment: process.env.NODE_ENV,
+      cookieOptions,
+    });
 
     res.clearCookie('accessToken', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
@@ -159,14 +164,12 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
-  // ✅ OPTIMIZED: Cache user-org relationship (5 min TTL)
   private async isUserPartOfOrganization(
     userId: number,
     organizationId: number,
   ): Promise<boolean> {
     const cacheKey = CACHE_KEYS.USER_ORG_CHECK(userId, organizationId);
 
-    // Check cache first
     const cached = await this.cacheService.get<boolean>(cacheKey);
     if (cached !== null) {
       return cached;
@@ -181,17 +184,14 @@ export class AuthService {
 
     const result = count > 0;
 
-    // Cache for 5 minutes
     await this.cacheService.set(cacheKey, result, 300);
 
     return result;
   }
 
-  // ✅ OPTIMIZED: Cache user organizations (10 min TTL)
   private async getUserOrganizations(userId: number): Promise<Organization[]> {
     const cacheKey = CACHE_KEYS.USER_ORGS(userId);
 
-    // Check cache first
     const cached = await this.cacheService.get<Organization[]>(cacheKey);
     if (cached) {
       return cached;
@@ -199,7 +199,6 @@ export class AuthService {
 
     const orgMap = new Map<number, Organization>();
 
-    // STEP 1: Get organizations where user is creator
     const createdOrgs = await this.organizationRepository.find({
       where: { createdBy: userId },
     });
@@ -208,7 +207,6 @@ export class AuthService {
       orgMap.set(org.id, org);
     });
 
-    // STEP 2: Get ALL organizations through ACTIVE site membership
     const siteMembers = await this.siteMemberRepository
       .createQueryBuilder('member')
       .innerJoinAndSelect('member.site', 'site')
@@ -226,20 +224,17 @@ export class AuthService {
 
     const organizations = Array.from(orgMap.values());
 
-    // Cache for 10 minutes
     await this.cacheService.set(cacheKey, organizations, 600);
 
     return organizations;
   }
 
-  // ✅ OPTIMIZED: Cache user lookup by email
   private async findUserForAuth(
     email: string,
     needsOrganizations = false,
   ): Promise<User | null> {
     const cacheKey = CACHE_KEYS.USER_EMAIL(email);
 
-    // Check cache first
     const cached = await this.cacheService.get<User>(cacheKey);
     if (cached) {
       return cached;
@@ -258,14 +253,12 @@ export class AuthService {
     }
 
     if (user) {
-      // Cache for 15 minutes
       await this.cacheService.set(cacheKey, user, 900);
     }
 
     return user;
   }
 
-  // ✅ OPTIMIZED: Invalidate related caches when user is updated
   private async invalidateUserCaches(
     userId: number,
     email?: string,
@@ -323,7 +316,6 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
-    // Invalidate cache on user update
     if (user.id) {
       await this.invalidateUserCaches(user.id, email);
     }
@@ -361,7 +353,6 @@ export class AuthService {
         throw new UnauthorizedException('Email not provided by Google');
       }
 
-      // ✅ OPTIMIZED: Check cache for Google ID first
       const cached = await this.cacheService.get<User>(
         CACHE_KEYS.USER_GOOGLE(googleId),
       );
@@ -396,7 +387,6 @@ export class AuthService {
         }
       }
 
-      // Update or preserve user data
       user.googleId = googleId;
       if (!user.email) {
         user.email = email;
@@ -426,7 +416,6 @@ export class AuthService {
 
       await this.userRepository.save(user);
 
-      // Invalidate caches on update
       if (user.id) {
         await this.invalidateUserCaches(user.id, email);
         await this.cacheService.del(CACHE_KEYS.USER_GOOGLE(googleId));
@@ -434,7 +423,6 @@ export class AuthService {
 
       const allOrganizations = await this.getUserOrganizations(user.id);
 
-      // Cache Google user mapping
       await this.cacheService.set(CACHE_KEYS.USER_GOOGLE(googleId), user, 1800);
 
       const { accessToken, refreshToken } = this.generateTokens(user);
@@ -510,7 +498,6 @@ export class AuthService {
     user.verificationCodeExpiry = undefined;
     await this.userRepository.save(user);
 
-    // Invalidate cache
     await this.invalidateUserCaches(user.id, email);
 
     const allOrganizations = await this.getUserOrganizations(user.id);
@@ -581,7 +568,6 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
-    // Invalidate user caches
     await this.invalidateUserCaches(user.id, user.email);
 
     const allOrganizations = await this.getUserOrganizations(user.id);
@@ -659,16 +645,20 @@ export class AuthService {
     user.isWelcomeCompleted = true;
     await this.userRepository.save(user);
 
-    // Invalidate cache
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
+      // ✅ FIXED: Use consistent cookie options
+      const cookieOptions = this.getCookieOptions();
+
+      console.log('[COOKIE] Setting welcome complete cookie', {
+        environment: process.env.NODE_ENV,
+        cookieOptions,
+      });
+
       res.cookie('_welcome_complete', 'true', {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        ...cookieOptions,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/',
       });
     }
 
@@ -702,16 +692,20 @@ export class AuthService {
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
 
-    // Invalidate cache
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
+      // ✅ FIXED: Use consistent cookie options
+      const cookieOptions = this.getCookieOptions();
+
+      console.log('[COOKIE] Setting onboarding complete cookie', {
+        environment: process.env.NODE_ENV,
+        cookieOptions,
+      });
+
       res.cookie('_onboarding_complete', 'true', {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        ...cookieOptions,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/',
       });
     }
 

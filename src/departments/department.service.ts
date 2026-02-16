@@ -326,14 +326,17 @@ export class DepartmentService {
 
     const assetsByState = Array.from(assetStateMap.values());
 
-    // Get issues for assets in this department
-    const assetIds = assets.map((a) => a.id);
-    const totalIssues = await this.assetIssueRepository.find({
-      where: {
-        assetId: assetIds.length > 0 ? In(assetIds) : undefined,
-        isActive: true,
-      },
-    });
+    // Get issues for assets in this department - if no assets, there are no issues
+    let totalIssues: AssetIssue[] = [];
+    if (assets.length > 0) {
+      const assetIds = assets.map((a) => a.id);
+      totalIssues = await this.assetIssueRepository.find({
+        where: {
+          assetId: In(assetIds),
+          isActive: true,
+        },
+      });
+    }
 
     const openIssues = totalIssues.filter(
       (issue) => issue.status !== IssueStatus.RESOLVED,
@@ -473,6 +476,7 @@ export class DepartmentService {
 
   /**
    * Helper: Enrich department with summary data
+   * ✅ FIXED: Now correctly counts assets by status type (not just tracking unique statuses)
    */
   private async enrichDepartmentWithSummary(
     department: Department,
@@ -493,59 +497,76 @@ export class DepartmentService {
       return sum + value;
     }, 0);
 
-    // Get the most common health status
-    const healthStatusCount = new Map<
+    // Get the MOST COMMON health status (by count, not just first one)
+    const healthStatusCountMap = new Map<
       number,
-      { name: string; color: string | null }
+      { name: string; color: string | null; count: number }
     >();
     assets.forEach((asset) => {
       if (asset.healthStatus) {
         const key = asset.healthStatus.id;
-        if (!healthStatusCount.has(key)) {
-          healthStatusCount.set(key, {
-            name: asset.healthStatus.name,
-            color: asset.healthStatus.color,
-          });
-        }
+        const existing = healthStatusCountMap.get(key) || {
+          name: asset.healthStatus.name,
+          color: asset.healthStatus.color,
+          count: 0,
+        };
+        existing.count += 1;
+        healthStatusCountMap.set(key, existing);
       }
     });
 
-    const healthStatus =
-      healthStatusCount.size > 0
-        ? Array.from(healthStatusCount.values())[0]
-        : null;
+    // Find the status with the highest count
+    let healthStatus: { name: string; color: string | null } | null = null;
+    if (healthStatusCountMap.size > 0) {
+      const mostCommon = Array.from(healthStatusCountMap.values()).reduce(
+        (prev, current) => (prev.count > current.count ? prev : current),
+      );
+      healthStatus = { name: mostCommon.name, color: mostCommon.color };
+    }
 
-    // Get the most common compliance status
-    const complianceStatusCount = new Map<
+    // Get the MOST COMMON compliance status (by count, not just first one)
+    const complianceStatusCountMap = new Map<
       number,
-      { name: string; description: string | null }
+      { name: string; description: string | null; count: number }
     >();
     assets.forEach((asset) => {
       if (asset.complianceStatus) {
         const key = asset.complianceStatus.id;
-        if (!complianceStatusCount.has(key)) {
-          complianceStatusCount.set(key, {
-            name: asset.complianceStatus.name,
-            description: asset.complianceStatus.description,
-          });
-        }
+        const existing = complianceStatusCountMap.get(key) || {
+          name: asset.complianceStatus.name,
+          description: asset.complianceStatus.description,
+          count: 0,
+        };
+        existing.count += 1;
+        complianceStatusCountMap.set(key, existing);
       }
     });
 
-    const complianceStatus =
-      complianceStatusCount.size > 0
-        ? Array.from(complianceStatusCount.values())[0]
-        : null;
+    // Find the status with the highest count
+    let complianceStatus: { name: string; description: string | null } | null =
+      null;
+    if (complianceStatusCountMap.size > 0) {
+      const mostCommon = Array.from(complianceStatusCountMap.values()).reduce(
+        (prev, current) => (prev.count > current.count ? prev : current),
+      );
+      complianceStatus = {
+        name: mostCommon.name,
+        description: mostCommon.description,
+      };
+    }
 
-    // Get open issues
-    const assetIds = assets.map((a) => a.id);
-    const openIssues = await this.assetIssueRepository.count({
-      where: {
-        assetId: assetIds.length > 0 ? In(assetIds) : undefined,
-        isActive: true,
-        status: IssueStatus.REPORTED,
-      },
-    });
+    // Get open issues - if no assets, there are no issues
+    let openIssues = 0;
+    if (assets.length > 0) {
+      const assetIds = assets.map((a) => a.id);
+      openIssues = await this.assetIssueRepository.count({
+        where: {
+          assetId: In(assetIds),
+          isActive: true,
+          status: IssueStatus.REPORTED,
+        },
+      });
+    }
 
     return {
       id: department.id,
