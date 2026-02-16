@@ -28,9 +28,15 @@ export interface LifecycleStateData {
 export interface SiteUtilization {
   siteId: number;
   siteName: string;
-  utilizationPercentage: number;
+
+  // Gross Utilization (Finance metric)
+  grossUtilizationPercentage: number;
   totalAssets: number;
-  activeAssets: number;
+  inUseAssets: number;
+
+  // Net Utilization (Operations metric)
+  netUtilizationPercentage: number;
+  workingAssets: number;
 }
 
 export interface TrendDataPoint {

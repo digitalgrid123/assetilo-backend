@@ -1,4 +1,4 @@
-import { Repository, In, Between, Not, IsNull } from 'typeorm';
+import { Repository, In, Not, IsNull } from 'typeorm';
 import {
   Injectable,
   NotFoundException,
@@ -455,45 +455,44 @@ export class InsightService {
   }
 
   /**
-   * Get total assets trend
+   * ✅ FIXED: Get total assets trend
+   * NOW shows TOTAL ASSETS on each date (cumulative), not just created that day
    */
   private async getTotalAssetsTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL assets for this site (created anytime)
+    const allAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count assets created ON or BEFORE this date
+      const totalAssetsOnDate = allAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: totalAssetsOnDate,
+        count: totalAssetsOnDate,
       });
     }
 
@@ -501,13 +500,13 @@ export class InsightService {
   }
 
   /**
-   * Get good health assets trend
+   * ✅ FIXED: Get good health trend
+   * NOW shows TOTAL GOOD HEALTH ASSETS on each date (cumulative)
    */
   private async getGoodHealthTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
@@ -520,36 +519,35 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL assets with good health (created anytime)
+    const allGoodHealthAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
         healthStatusId: In(goodHealthIds.length > 0 ? goodHealthIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count good-health assets that existed ON or BEFORE this date
+      const goodHealthAssetsOnDate = allGoodHealthAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: goodHealthAssetsOnDate,
+        count: goodHealthAssetsOnDate,
       });
     }
 
@@ -557,13 +555,13 @@ export class InsightService {
   }
 
   /**
-   * Get needing repair assets trend
+   * ✅ FIXED: Get needing repair trend
+   * NOW shows TOTAL ASSETS NEEDING REPAIR on each date (cumulative)
    */
   private async getNeedingRepairTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
@@ -576,36 +574,35 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL assets needing repair (created anytime)
+    const allNeedingRepairAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
         healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count assets needing repair that existed ON or BEFORE this date
+      const needingRepairAssetsOnDate = allNeedingRepairAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: needingRepairAssetsOnDate,
+        count: needingRepairAssetsOnDate,
       });
     }
 
@@ -613,18 +610,18 @@ export class InsightService {
   }
 
   /**
-   * ✅ FIXED: Get lost/missing assets trend
-   * Now uses AssetState instead of HealthStatus
+   * ✅ FIXED: Get lost/missing trend
+   * NOW shows TOTAL LOST/MISSING ASSETS on each date (cumulative)
+   * Uses AssetState instead of HealthStatus
    */
   private async getLostMissingTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    // ✅ FIX: Get from AssetState for this specific site
+    // Get lost/missing states for this site
     const assetStates = await this.assetStateRepository.find({
       where: { siteId, isActive: true },
     });
@@ -642,36 +639,35 @@ export class InsightService {
       })
       .map((s) => s.id);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL lost/missing assets (created anytime)
+    const allLostMissingAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
         assetStateId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count lost/missing assets that existed ON or BEFORE this date
+      const lostMissingAssetsOnDate = allLostMissingAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: lostMissingAssetsOnDate,
+        count: lostMissingAssetsOnDate,
       });
     }
 
@@ -679,13 +675,13 @@ export class InsightService {
   }
 
   /**
-   * Get compliance assets trend
+   * ✅ FIXED: Get compliance trend
+   * NOW shows TOTAL COMPLIANT ASSETS on each date (cumulative)
    */
   private async getComplianceTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
@@ -701,38 +697,37 @@ export class InsightService {
       )
       .map((cs) => cs.id);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL compliant assets (created anytime)
+    const allCompliantAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
         complianceStatusId: In(
           compliantStatusIds.length > 0 ? compliantStatusIds : [-1],
         ),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count compliant assets that existed ON or BEFORE this date
+      const compliantAssetsOnDate = allCompliantAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: compliantAssetsOnDate,
+        count: compliantAssetsOnDate,
       });
     }
 
@@ -740,46 +735,45 @@ export class InsightService {
   }
 
   /**
-   * Get asset utilization trend
+   * ✅ FIXED: Get asset utilization trend
+   * NOW shows TOTAL UTILIZED ASSETS on each date (cumulative)
    */
   private async getAssetUtilizationTrendData(
     siteId: number,
     days: number = 30,
   ): Promise<TrendDataPoint[]> {
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL utilized assets (assigned, created anytime)
+    const allUtilizedAssets = await this.assetRepository.find({
       where: {
         siteId,
         isActive: true,
         assignedToId: Not(IsNull()),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count utilized assets that existed ON or BEFORE this date
+      const utilizedAssetsOnDate = allUtilizedAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: utilizedAssetsOnDate,
+        count: utilizedAssetsOnDate,
       });
     }
 
@@ -789,6 +783,8 @@ export class InsightService {
   /**
    * Get site utilization
    */
+  // REPLACE the getSiteUtilization function in InsightService with this:
+
   private async getSiteUtilization(siteId: number): Promise<SiteUtilization> {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
@@ -798,26 +794,83 @@ export class InsightService {
       throw new NotFoundException('Site not found');
     }
 
+    console.log(
+      `\n========== SITE UTILIZATION: ${site.name} (ID: ${siteId}) ==========`,
+    );
+
+    // Step 1: Get total assets
     const totalAssets = await this.assetRepository.count({
       where: { siteId, isActive: true },
     });
+    console.log(`[1] Total Assets (Owned): ${totalAssets}`);
 
-    const activeAssets = await this.assetRepository.count({
-      where: { siteId, isActive: true, assignedToId: Not(IsNull()) },
+    // Step 2: Get all assets with their states
+    const allAssets = await this.assetRepository.find({
+      where: { siteId, isActive: true },
+      relations: ['assetState'],
     });
+    console.log(`[2] All assets fetched: ${allAssets.length}`);
 
-    const utilization =
-      totalAssets > 0 ? Math.round((activeAssets / totalAssets) * 100) : 0;
+    // Step 3: Log asset states breakdown
+    const stateBreakdown = new Map<string, number>();
+    allAssets.forEach((asset) => {
+      const stateName = asset.assetState?.name || 'NO STATE';
+      stateBreakdown.set(stateName, (stateBreakdown.get(stateName) || 0) + 1);
+    });
+    console.log(
+      `[3] Asset State Breakdown:`,
+      Object.fromEntries(stateBreakdown),
+    );
+
+    // Step 4: Count "In use" assets
+    const inUseAssets = allAssets.filter((asset) => {
+      if (!asset.assetState) return false;
+      return asset.assetState.name.toLowerCase() === 'in use';
+    }).length;
+    console.log(`[4] Assets in "In use" state: ${inUseAssets}`);
+
+    // Step 5: Count working assets (exclude Lost/Missing/Damaged/In Repair/Decommissioned)
+    const workingAssets = allAssets.filter((asset) => {
+      if (!asset.assetState) return true;
+
+      const stateName = asset.assetState.name.toLowerCase();
+      const isUnusable =
+        stateName.includes('lost') ||
+        stateName.includes('missing') ||
+        stateName.includes('decommissioned') ||
+        stateName.includes('in repair') ||
+        stateName.includes('damaged');
+
+      return !isUnusable;
+    }).length;
+    console.log(`[5] Working Assets (Usable): ${workingAssets}`);
+
+    // Step 6: Calculate Gross Utilization (Finance)
+    const grossUtilizationPercentage =
+      totalAssets > 0 ? Math.round((inUseAssets / totalAssets) * 100) : 0;
+    console.log(
+      `[6] GROSS UTILIZATION: ${inUseAssets} / ${totalAssets} = ${grossUtilizationPercentage}%`,
+    );
+
+    // Step 7: Calculate Net Utilization (Operations)
+    const netUtilizationPercentage =
+      workingAssets > 0 ? Math.round((inUseAssets / workingAssets) * 100) : 0;
+    console.log(
+      `[7] NET UTILIZATION: ${inUseAssets} / ${workingAssets} = ${netUtilizationPercentage}%`,
+    );
+
+    console.log(`========== END ==========\n`);
 
     return {
       siteId,
       siteName: site.name,
-      utilizationPercentage: utilization,
+      grossUtilizationPercentage,
       totalAssets,
-      activeAssets,
+      inUseAssets,
+      netUtilizationPercentage,
+      workingAssets,
     };
   }
-
   /**
    * Get global dashboard
    */
@@ -1086,7 +1139,8 @@ export class InsightService {
   }
 
   /**
-   * Get global total assets trend
+   * ✅ FIXED: Get global total assets trend
+   * NOW shows TOTAL ASSETS across all sites (cumulative)
    */
   async getGlobalTotalAssetsTrend(
     userId: number,
@@ -1114,39 +1168,37 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL assets across all sites (created anytime)
+    const allAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count assets created ON or BEFORE this date
+      const totalAssetsOnDate = allAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: totalAssetsOnDate,
+        count: totalAssetsOnDate,
       });
     }
 
@@ -1155,7 +1207,8 @@ export class InsightService {
   }
 
   /**
-   * Get global good health trend
+   * ✅ FIXED: Get global good health trend
+   * NOW shows TOTAL GOOD HEALTH ASSETS across all sites (cumulative)
    */
   async getGlobalGoodHealthTrend(
     userId: number,
@@ -1183,6 +1236,9 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
     const healthStatuses = await this.healthStatusRepository.find();
     const goodHealthIds = healthStatuses
       .filter((h) =>
@@ -1192,40 +1248,35 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const assets = await this.assetRepository.find({
+    // Fetch ALL good health assets across all sites (created anytime)
+    const allGoodHealthAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
         healthStatusId: In(goodHealthIds.length > 0 ? goodHealthIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count good health assets created ON or BEFORE this date
+      const goodHealthAssetsOnDate = allGoodHealthAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: goodHealthAssetsOnDate,
+        count: goodHealthAssetsOnDate,
       });
     }
 
@@ -1234,7 +1285,8 @@ export class InsightService {
   }
 
   /**
-   * Get global needing repair trend
+   * ✅ FIXED: Get global needing repair trend
+   * NOW shows TOTAL ASSETS NEEDING REPAIR across all sites (cumulative)
    */
   async getGlobalNeedingRepairTrend(
     userId: number,
@@ -1262,6 +1314,9 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
     const healthStatuses = await this.healthStatusRepository.find();
     const poorHealthIds = healthStatuses
       .filter((h) =>
@@ -1271,40 +1326,35 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const assets = await this.assetRepository.find({
+    // Fetch ALL assets needing repair across all sites (created anytime)
+    const allNeedingRepairAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
         healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count assets needing repair created ON or BEFORE this date
+      const needingRepairAssetsOnDate = allNeedingRepairAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: needingRepairAssetsOnDate,
+        count: needingRepairAssetsOnDate,
       });
     }
 
@@ -1314,7 +1364,8 @@ export class InsightService {
 
   /**
    * ✅ FIXED: Get global lost/missing trend
-   * Now uses AssetState instead of HealthStatus
+   * NOW shows TOTAL LOST/MISSING ASSETS across all sites (cumulative)
+   * Uses AssetState instead of HealthStatus
    */
   async getGlobalLostMissingTrend(
     userId: number,
@@ -1342,8 +1393,10 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
 
-    // ✅ FIX: Get from AssetState for all sites in the organization
+    // Get lost/missing states across all sites
     const assetStates = await this.assetStateRepository.find({
       where: { siteId: In(siteIds), isActive: true },
     });
@@ -1361,40 +1414,35 @@ export class InsightService {
       })
       .map((s) => s.id);
 
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const assets = await this.assetRepository.find({
+    // Fetch ALL lost/missing assets across all sites (created anytime)
+    const allLostMissingAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
         assetStateId: In(lostMissingIds.length > 0 ? lostMissingIds : [-1]),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count lost/missing assets created ON or BEFORE this date
+      const lostMissingAssetsOnDate = allLostMissingAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: lostMissingAssetsOnDate,
+        count: lostMissingAssetsOnDate,
       });
     }
 
@@ -1403,7 +1451,8 @@ export class InsightService {
   }
 
   /**
-   * Get global compliance trend
+   * ✅ FIXED: Get global compliance trend
+   * NOW shows TOTAL COMPLIANT ASSETS across all sites (cumulative)
    */
   async getGlobalComplianceTrend(
     userId: number,
@@ -1431,6 +1480,9 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
     const complianceStatuses = await this.complianceStatusRepository.find();
 
     const compliantStatusIds = complianceStatuses
@@ -1441,42 +1493,37 @@ export class InsightService {
       )
       .map((cs) => cs.id);
 
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const assets = await this.assetRepository.find({
+    // Fetch ALL compliant assets across all sites (created anytime)
+    const allCompliantAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
         complianceStatusId: In(
           compliantStatusIds.length > 0 ? compliantStatusIds : [-1],
         ),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count compliant assets created ON or BEFORE this date
+      const compliantAssetsOnDate = allCompliantAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: compliantAssetsOnDate,
+        count: compliantAssetsOnDate,
       });
     }
 
@@ -1485,7 +1532,8 @@ export class InsightService {
   }
 
   /**
-   * Get global asset utilization trend
+   * ✅ FIXED: Get global asset utilization trend
+   * NOW shows TOTAL UTILIZED ASSETS across all sites (cumulative)
    */
   async getGlobalAssetUtilizationTrend(
     userId: number,
@@ -1513,40 +1561,38 @@ export class InsightService {
     if (cached) return cached;
 
     const siteIds = sites.map((s) => s.id);
-    const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const assets = await this.assetRepository.find({
+    // Fetch ALL utilized assets across all sites (created anytime)
+    const allUtilizedAssets = await this.assetRepository.find({
       where: {
         siteId: In(siteIds),
         isActive: true,
         assignedToId: Not(IsNull()),
-        createdAt: Between(startDate, endDate),
       },
       order: { createdAt: 'ASC' },
     });
 
-    const trendMap = new Map<string, number>();
-    assets.forEach((asset) => {
-      const dateStr = asset.createdAt.toISOString().split('T')[0];
-      trendMap.set(dateStr, (trendMap.get(dateStr) || 0) + 1);
-    });
-
     const result: TrendDataPoint[] = [];
-    let cumulativeCount = 0;
 
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
       currentDate.setDate(currentDate.getDate() + i);
+      const nextDate = new Date(currentDate);
+      nextDate.setDate(nextDate.getDate() + 1);
+
       const dateStr = currentDate.toISOString().split('T')[0];
 
-      cumulativeCount += trendMap.get(dateStr) || 0;
+      // Count utilized assets created ON or BEFORE this date
+      const utilizedAssetsOnDate = allUtilizedAssets.filter(
+        (asset) => asset.createdAt <= nextDate,
+      ).length;
 
       result.push({
         date: dateStr,
-        value: cumulativeCount,
-        count: trendMap.get(dateStr) || 0,
+        value: utilizedAssetsOnDate,
+        count: utilizedAssetsOnDate,
       });
     }
 
