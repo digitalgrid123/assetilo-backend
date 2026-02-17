@@ -20,6 +20,7 @@ import { CacheModule } from '../cache/cache.module';
       AssetIssue,
       Site,
       Organization,
+      AssetIssue,
       SiteMember,
       Category,
       AssetState,
