@@ -17,6 +17,7 @@ export interface CategoryData {
   name: string;
   count: number;
   percentage: number;
+  maintenanceIssues: number;
 }
 
 export interface LifecycleStateData {
@@ -45,6 +46,14 @@ export interface TrendDataPoint {
   count: number;
 }
 
+export interface DepartmentHealthData {
+  name: string;
+  totalAssets: number;
+  goodHealth: number;
+  needingRepair: number;
+  averageHealthPercentage: number;
+}
+
 export interface GlobalDashboard {
   organizationId: number;
   organizationName: string;
@@ -55,6 +64,7 @@ export interface GlobalDashboard {
   topCategories: CategoryData[];
   siteUtilization: SiteUtilization[];
   lastUpdated: Date;
+  departmentHealth: DepartmentHealthData[];
 }
 
 export interface SiteDashboard {
@@ -67,4 +77,5 @@ export interface SiteDashboard {
   topCategories: CategoryData[];
   siteUtilization: SiteUtilization[];
   lastUpdated: Date;
+  departmentHealth: DepartmentHealthData[];
 }
