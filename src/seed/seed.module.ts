@@ -22,6 +22,7 @@ import { AssetState } from '../global-attributes/entities/asset-state.entity';
 import { Criticality } from '../global-attributes/entities/criticality.entity';
 import { DefaultAttributesSeeder } from '../global-attributes/services/default-attributes.seeder';
 import { SiteMember } from '../organization/entities/site-member.entity';
+import { FixDefaultAssetStatesService } from './fix-default-asset-states';
 
 @Module({
   imports: [
@@ -30,7 +31,6 @@ import { SiteMember } from '../organization/entities/site-member.entity';
       Organization,
       Site,
       SiteMember,
-
       Asset,
       AssetIssue,
       Task,
@@ -49,6 +49,10 @@ import { SiteMember } from '../organization/entities/site-member.entity';
     ]),
   ],
   controllers: [SeedController],
-  providers: [SeedService, DefaultAttributesSeeder],
+  providers: [
+    SeedService,
+    DefaultAttributesSeeder,
+    FixDefaultAssetStatesService,
+  ],
 })
 export class SeedModule {}

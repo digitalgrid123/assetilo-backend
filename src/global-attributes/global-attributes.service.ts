@@ -22,6 +22,7 @@ import {
 } from '../organization/entities/site-member.entity';
 import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
+import { CacheService } from '../cache/cache.service';
 
 enum AttributeType {
   LOCATION = 'LOCATION',
@@ -175,6 +176,7 @@ export class GlobalAttributesService {
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
+    private readonly cacheService: CacheService,
   ) {}
 
   private async checkUserRole(
@@ -969,6 +971,7 @@ export class GlobalAttributesService {
         siteId,
         organizationId: site.organizationId,
         createdBy: userId,
+        isDefault: false, // explicitly set
       });
 
       await this.assetStateRepository.save(state);
@@ -1049,6 +1052,10 @@ export class GlobalAttributesService {
 
     if (!state) throw new NotFoundException('Asset state not found');
 
+    if (state.isDefault) {
+      throw new ForbiddenException('Default asset states cannot be edited');
+    }
+
     if (updateDto.name && updateDto.name !== state.name) {
       const existing = await this.assetStateRepository.findOne({
         where: { siteId, name: updateDto.name },
@@ -1090,9 +1097,47 @@ export class GlobalAttributesService {
 
     if (!state) throw new NotFoundException('Asset state not found');
 
-    await this.assetStateRepository.remove(state);
+    if (state.isDefault) {
+      throw new ForbiddenException('Default asset states cannot be deleted');
+    }
 
+    await this.assetStateRepository.remove(state);
     return { message: 'Asset state deleted successfully' };
+  }
+
+  // Inject InsightService or just invalidate via CacheService directly
+  async toggleAssetStateVisibility(
+    userId: number,
+    siteId: number,
+    stateId: number,
+    isHidden: boolean,
+  ): Promise<AssetState> {
+    const state = await this.assetStateRepository.findOne({
+      where: { id: stateId, siteId },
+    });
+
+    if (!state) throw new NotFoundException('Asset state not found');
+    if (!state.isDefault)
+      throw new ForbiddenException('Only default states can be toggled');
+
+    state.isHidden = isHidden;
+    const updated = await this.assetStateRepository.save(state);
+
+    // Invalidate insight caches
+    await this.cacheService.del(`insight:dashboard:site:${siteId}`);
+    await this.cacheService.delPattern(`insight:trend:*:${siteId}:*`);
+
+    const site = await this.siteRepository.findOne({ where: { id: siteId } });
+    if (site?.organizationId) {
+      await this.cacheService.del(
+        `insight:dashboard:global:${site.organizationId}`,
+      );
+      await this.cacheService.delPattern(
+        `insight:trend:global:*:${site.organizationId}:*`,
+      );
+    }
+
+    return updated;
   }
 
   // ===== CRITICALITY =====

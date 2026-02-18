@@ -166,6 +166,7 @@ export class DefaultAttributesSeeder {
         organizationId: organizationId,
         createdBy: userId,
         isActive: true,
+        isDefault: defaultState.isDefault ?? false, // 👈 reads from config
       });
 
       try {

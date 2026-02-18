@@ -482,4 +482,20 @@ export class GlobalAttributesController {
       departmentId,
     );
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Put('asset-states/:stateId/site/:siteId/visibility')
+  async toggleAssetStateVisibility(
+    @Request() req: JwtRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Param('stateId', ParseIntPipe) stateId: number,
+    @Body('isHidden') isHidden: boolean,
+  ) {
+    return this.globalAttributesService.toggleAssetStateVisibility(
+      req.user.id,
+      siteId,
+      stateId,
+      isHidden,
+    );
+  }
 }
