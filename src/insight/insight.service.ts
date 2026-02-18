@@ -338,7 +338,7 @@ export class InsightService {
     siteId: number,
   ): Promise<LifecycleStateData[]> {
     const states = await this.assetStateRepository.find({
-      where: { siteId, isActive: true },
+      where: { siteId, isActive: true, isDefault: true, isHidden: false },
     });
 
     const stateAssets = await this.assetRepository
@@ -360,14 +360,16 @@ export class InsightService {
       }
     });
 
-    return states.map((state) => ({
-      name: state.name,
-      count: stateMap.get(state.id) || 0,
-      percentage:
-        total > 0
-          ? Math.round(((stateMap.get(state.id) || 0) / total) * 100)
-          : 0,
-    }));
+    return states
+      .map((state) => ({
+        name: state.name,
+        count: stateMap.get(state.id) || 0,
+        percentage:
+          total > 0
+            ? Math.round(((stateMap.get(state.id) || 0) / total) * 100)
+            : 0,
+      }))
+      .filter((s) => s.count > 0);
   }
 
   private async getGlobalLifecycleBreakdown(
@@ -381,6 +383,32 @@ export class InsightService {
 
     const siteIds = sites.map((s) => s.id);
 
+    const defaultVisibleStates = await this.assetStateRepository.find({
+      where: {
+        siteId: In(siteIds),
+        isDefault: true,
+        isHidden: false,
+        isActive: true,
+      },
+    });
+
+    if (defaultVisibleStates.length === 0) return [];
+
+    // Count how many sites each state name is visible on
+    const nameCountMap = new Map<string, number>();
+    defaultVisibleStates.forEach((s) => {
+      nameCountMap.set(s.name, (nameCountMap.get(s.name) || 0) + 1);
+    });
+
+    // Only include state names visible on ALL sites (hidden on any = excluded globally)
+    const defaultVisibleNames = new Set(
+      Array.from(nameCountMap.entries())
+        .filter(([_, count]) => count === siteIds.length)
+        .map(([name]) => name),
+    );
+
+    if (defaultVisibleNames.size === 0) return [];
+
     const stateAssets = await this.assetRepository
       .createQueryBuilder('asset')
       .where('asset.siteId IN (:...siteIds)', { siteIds })
@@ -388,34 +416,28 @@ export class InsightService {
       .leftJoinAndSelect('asset.assetState', 'state')
       .getMany();
 
-    const total = stateAssets.length;
-
     const stateMap = new Map<string, number>();
     stateAssets.forEach((asset) => {
-      if (asset.assetState) {
+      if (asset.assetState && defaultVisibleNames.has(asset.assetState.name)) {
         const stateName = asset.assetState.name;
         stateMap.set(stateName, (stateMap.get(stateName) || 0) + 1);
       }
     });
 
-    const uniqueStateNames = new Set(
-      stateAssets.map((a) => a.assetState?.name).filter(Boolean),
-    );
+    const total = Array.from(stateMap.values()).reduce((a, b) => a + b, 0);
 
-    return Array.from(uniqueStateNames)
+    return Array.from(defaultVisibleNames)
       .map((stateName) => ({
-        name: stateName as string,
-        count: stateMap.get(stateName as string) || 0,
+        name: stateName,
+        count: stateMap.get(stateName) || 0,
         percentage:
           total > 0
-            ? Math.round(
-                ((stateMap.get(stateName as string) || 0) / total) * 100,
-              )
+            ? Math.round(((stateMap.get(stateName) || 0) / total) * 100)
             : 0,
       }))
+      .filter((s) => s.count > 0)
       .sort((a, b) => b.count - a.count);
   }
-
   // ─── Category breakdown ───────────────────────────────────────────────────────
 
   private async getCategoryBreakdown(siteId: number): Promise<CategoryData[]> {
@@ -873,6 +895,13 @@ export class InsightService {
   }
 
   // ─── Public dashboard methods ─────────────────────────────────────────────────
+
+  async getDefaultAssetStates(siteId: number): Promise<AssetState[]> {
+    return this.assetStateRepository.find({
+      where: { siteId, isDefault: true, isHidden: false, isActive: true },
+      order: { name: 'ASC' },
+    });
+  }
 
   async getGlobalDashboard(
     userId: number,

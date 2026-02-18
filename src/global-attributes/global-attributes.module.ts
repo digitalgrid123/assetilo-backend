@@ -13,6 +13,7 @@ import { Organization } from '../organization/entities/organization.entity';
 import { SiteMember } from '../organization/entities/site-member.entity';
 import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { HealthStatus } from './entities/health-status.entity';
       Organization,
       SiteMember,
     ]),
+    CacheModule,
   ],
   controllers: [GlobalAttributesController],
   providers: [GlobalAttributesService, DefaultAttributesSeeder],

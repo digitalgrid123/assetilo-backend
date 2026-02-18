@@ -71,4 +71,7 @@ export class AssetState {
 
   @Column({ default: true })
   isActive: boolean;
+
+  @Column({ default: false })
+  isHidden: boolean;
 }
