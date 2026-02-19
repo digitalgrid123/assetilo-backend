@@ -64,13 +64,18 @@ export const DEFAULT_ASSET_STATE = [
     isDefault: true,
   },
   {
-    name: 'In repair',
-    description: 'Asset is in repair',
+    name: 'Under repair',
+    description: 'Asset is under repair',
     isDefault: true,
   },
   {
     name: 'Leased',
     description: 'Asset is leased',
+    isDefault: true,
+  },
+  {
+    name: 'Retired',
+    description: 'Asset has been retired from use',
     isDefault: true,
   },
 ];

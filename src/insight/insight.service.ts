@@ -383,6 +383,7 @@ export class InsightService {
 
     const siteIds = sites.map((s) => s.id);
 
+    // Fetch default visible states across all sites
     const defaultVisibleStates = await this.assetStateRepository.find({
       where: {
         siteId: In(siteIds),
@@ -394,20 +395,10 @@ export class InsightService {
 
     if (defaultVisibleStates.length === 0) return [];
 
-    // Count how many sites each state name is visible on
-    const nameCountMap = new Map<string, number>();
-    defaultVisibleStates.forEach((s) => {
-      nameCountMap.set(s.name, (nameCountMap.get(s.name) || 0) + 1);
-    });
-
-    // Only include state names visible on ALL sites (hidden on any = excluded globally)
+    // Show state globally if visible on AT LEAST ONE site
     const defaultVisibleNames = new Set(
-      Array.from(nameCountMap.entries())
-        .filter(([_, count]) => count === siteIds.length)
-        .map(([name]) => name),
+      defaultVisibleStates.map((s) => s.name),
     );
-
-    if (defaultVisibleNames.size === 0) return [];
 
     const stateAssets = await this.assetRepository
       .createQueryBuilder('asset')
@@ -872,7 +863,7 @@ export class InsightService {
         !n.includes('lost') &&
         !n.includes('missing') &&
         !n.includes('decommissioned') &&
-        !n.includes('in repair') &&
+        !n.includes('under repair') &&
         !n.includes('damaged')
       );
     }).length;

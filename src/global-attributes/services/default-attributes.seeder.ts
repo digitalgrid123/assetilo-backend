@@ -138,19 +138,27 @@ export class DefaultAttributesSeeder {
   ): Promise<void> {
     console.log(`[Seeder] Starting Asset State seed for siteId: ${siteId}`);
 
-    // Check if ANY asset state records exist for this site
-    const existingCount = await this.assetStateRepository.count({
-      where: { siteId: siteId },
-    });
-
-    if (existingCount > 0) {
-      console.log(
-        `[Seeder] ⚠️  ${existingCount} Asset State records already exist for siteId ${siteId}, skipping seed`,
-      );
-      return;
-    }
-
     for (const defaultState of DEFAULT_ASSET_STATE) {
+      // Check if this specific state already exists for this site
+      const existing = await this.assetStateRepository.findOne({
+        where: { siteId, name: defaultState.name },
+      });
+
+      if (existing) {
+        // Make sure isDefault is correctly set even on existing ones
+        if (!existing.isDefault) {
+          await this.assetStateRepository.update(
+            { id: existing.id },
+            { isDefault: true },
+          );
+          console.log(
+            `[Seeder] ✓ Updated '${existing.name}' to isDefault=true for siteId: ${siteId}`,
+          );
+        }
+        continue;
+      }
+
+      // State doesn't exist — create it
       const systemCode = await this.generateSystemCode(
         siteId,
         organizationId,
@@ -162,11 +170,11 @@ export class DefaultAttributesSeeder {
         name: defaultState.name,
         description: defaultState.description || null,
         systemCode,
-        siteId: siteId,
-        organizationId: organizationId,
+        siteId,
+        organizationId,
         createdBy: userId,
         isActive: true,
-        isDefault: defaultState.isDefault ?? false, // 👈 reads from config
+        isDefault: defaultState.isDefault ?? false,
       });
 
       try {
