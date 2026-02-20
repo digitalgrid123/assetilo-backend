@@ -19,7 +19,7 @@ export class BackupService {
     signatureVersion: 'v4',
   });
 
-  @Cron('0 2 * * 0')
+  @Cron('* * * * *') // every minute for testing
   async handleWeeklyBackup() {
     this.logger.log('⏳ Starting weekly backup...');
 
