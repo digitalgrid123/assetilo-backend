@@ -25,11 +25,7 @@ export class BackupService {
 
     const date = new Date().toISOString().split('T')[0];
     const filename = `backup-${date}.sql`;
-    const filepath = path.join(
-      process.env.TEMP || 'C:\\Windows\\Temp',
-      filename,
-    );
-
+    const filepath = path.join('/tmp', filename);
     try {
       const { stdout } = await execAsync(
         `docker exec assetilo_mysql mysqldump --no-tablespaces -u ${process.env.DB_USERNAME} -p${process.env.DB_PASSWORD} ${process.env.DB_DATABASE}`,
