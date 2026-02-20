@@ -33,6 +33,7 @@ export class BackupService {
     try {
       const { stdout } = await execAsync(
         `docker exec assetilo_mysql mysqldump --no-tablespaces -u ${process.env.DB_USERNAME} -p${process.env.DB_PASSWORD} ${process.env.DB_DATABASE}`,
+        { maxBuffer: 1024 * 1024 * 100 }, // 100MB buffer
       );
 
       fs.writeFileSync(filepath, stdout); // 👈 this uses stdout
