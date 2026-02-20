@@ -31,9 +31,11 @@ export class BackupService {
     );
 
     try {
-      await execAsync(
-        `docker exec assetilo_mysql mysqldump -u ${process.env.DB_USERNAME} -p${process.env.DB_PASSWORD} ${process.env.DB_DATABASE} > "${filepath}"`,
+      const { stdout } = await execAsync(
+        `docker exec assetilo_mysql mysqldump --no-tablespaces -u ${process.env.DB_USERNAME} -p${process.env.DB_PASSWORD} ${process.env.DB_DATABASE}`,
       );
+
+      fs.writeFileSync(filepath, stdout); // 👈 this uses stdout
 
       const fileContent = fs.readFileSync(filepath);
       await this.s3
