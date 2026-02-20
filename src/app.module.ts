@@ -17,6 +17,7 @@ import { PeopleModule } from './people/people.module';
 import { CacheModule } from './cache/cache.module';
 import { InsightModule } from './insight/insight.module';
 import { SeedModule } from './seed/seed.module';
+import { BackupModule } from './backup/backup.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { SeedModule } from './seed/seed.module';
     PeopleModule,
     CacheModule,
     SeedModule,
+    BackupModule,
   ],
   controllers: [AppController],
   providers: [AppService],
