@@ -23,6 +23,7 @@ import {
 import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
 import { CacheService } from '../cache/cache.service';
+import { Asset } from '../asset/entities/asset.entity';
 
 enum AttributeType {
   LOCATION = 'LOCATION',
@@ -175,6 +176,8 @@ export class GlobalAttributesService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
+    @InjectRepository(Asset) // <-- ADD THIS
+    private assetRepository: Repository<Asset>,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
     private readonly cacheService: CacheService,
   ) {}
@@ -249,15 +252,10 @@ export class GlobalAttributesService {
     limit: number | undefined,
     message: string,
   ): PaginatedResponse<T> {
-    // If pagination is not provided, return all data without pagination info
     if (page === undefined || limit === undefined) {
-      return {
-        message,
-        data,
-      };
+      return { message, data };
     }
 
-    // Otherwise, return with pagination info
     const totalPages = Math.ceil(total / limit);
     return {
       message,
@@ -307,9 +305,7 @@ export class GlobalAttributesService {
     const repository = this.getRepositoryByType(attributeType);
 
     while (exists) {
-      const found = await repository.findOne({
-        where: { systemCode },
-      });
+      const found = await repository.findOne({ where: { systemCode } });
       exists = !!found;
 
       if (exists) {
@@ -367,7 +363,6 @@ export class GlobalAttributesService {
 
     const searchWhere = this.buildSearchWhere(paginationDto?.search);
 
-    // Fetch all attributes in parallel
     const [
       locations,
       complianceStatuses,
@@ -483,7 +478,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const locations = await this.locationRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -499,7 +493,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [locations, total] = await this.locationRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -555,10 +548,7 @@ export class GlobalAttributesService {
     location.updatedBy = userId;
     await this.locationRepository.save(location);
 
-    return {
-      message: 'Location updated successfully',
-      location,
-    };
+    return { message: 'Location updated successfully', location };
   }
 
   async deleteLocation(userId: number, siteId: number, locationId: number) {
@@ -578,6 +568,17 @@ export class GlobalAttributesService {
 
     if (!location) {
       throw new NotFoundException('Location not found');
+    }
+
+    // Check if any assets reference this location
+    const assetCount = await this.assetRepository.count({
+      where: { locationId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this location because ${assetCount} asset(s) are currently assigned to it. Please reassign them first.`,
+      );
     }
 
     await this.locationRepository.remove(location);
@@ -651,7 +652,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const statuses = await this.complianceStatusRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -667,7 +667,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [statuses, total] =
       await this.complianceStatusRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -757,6 +756,17 @@ export class GlobalAttributesService {
       throw new NotFoundException('Compliance status not found');
     }
 
+    // Check if any assets reference this compliance status
+    const assetCount = await this.assetRepository.count({
+      where: { complianceStatusId: statusId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this compliance status because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
+    }
+
     await this.complianceStatusRepository.remove(status);
 
     return { message: 'Compliance status deleted successfully' };
@@ -827,7 +837,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const healthStatuses = await this.healthStatusRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -843,7 +852,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [healthStatuses, total] =
       await this.healthStatusRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -905,10 +913,7 @@ export class GlobalAttributesService {
     healthStatus.updatedBy = userId;
     await this.healthStatusRepository.save(healthStatus);
 
-    return {
-      message: 'Health status updated successfully',
-      healthStatus,
-    };
+    return { message: 'Health status updated successfully', healthStatus };
   }
 
   async deleteHealthStatus(userId: number, siteId: number, statusId: number) {
@@ -928,6 +933,17 @@ export class GlobalAttributesService {
 
     if (!healthStatus) {
       throw new NotFoundException('Health status not found');
+    }
+
+    // Check if any assets reference this health status
+    const assetCount = await this.assetRepository.count({
+      where: { healthStatusId: statusId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this health status because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
     }
 
     await this.healthStatusRepository.remove(healthStatus);
@@ -971,7 +987,7 @@ export class GlobalAttributesService {
         siteId,
         organizationId: site.organizationId,
         createdBy: userId,
-        isDefault: false, // explicitly set
+        isDefault: false,
       });
 
       await this.assetStateRepository.save(state);
@@ -997,7 +1013,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const states = await this.assetStateRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1013,7 +1028,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [states, total] = await this.assetStateRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -1074,10 +1088,7 @@ export class GlobalAttributesService {
     state.updatedBy = userId;
     await this.assetStateRepository.save(state);
 
-    return {
-      message: 'Asset state updated successfully',
-      assetState: state,
-    };
+    return { message: 'Asset state updated successfully', assetState: state };
   }
 
   async deleteAssetState(userId: number, siteId: number, stateId: number) {
@@ -1101,11 +1112,21 @@ export class GlobalAttributesService {
       throw new ForbiddenException('Default asset states cannot be deleted');
     }
 
+    // Check if any assets reference this asset state
+    const assetCount = await this.assetRepository.count({
+      where: { assetStateId: stateId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this asset state because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
+    }
+
     await this.assetStateRepository.remove(state);
     return { message: 'Asset state deleted successfully' };
   }
 
-  // Inject InsightService or just invalidate via CacheService directly
   async toggleAssetStateVisibility(
     userId: number,
     siteId: number,
@@ -1123,7 +1144,6 @@ export class GlobalAttributesService {
     state.isHidden = isHidden;
     const updated = await this.assetStateRepository.save(state);
 
-    // Invalidate insight caches
     await this.cacheService.del(`insight:dashboard:site:${siteId}`);
     await this.cacheService.delPattern(`insight:trend:*:${siteId}:*`);
 
@@ -1202,7 +1222,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const criticalities = await this.criticalityRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1218,7 +1237,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [criticalities, total] =
       await this.criticalityRepository.findAndCount({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1278,10 +1296,7 @@ export class GlobalAttributesService {
     criticality.updatedBy = userId;
     await this.criticalityRepository.save(criticality);
 
-    return {
-      message: 'Criticality updated successfully',
-      criticality,
-    };
+    return { message: 'Criticality updated successfully', criticality };
   }
 
   async deleteCriticality(
@@ -1304,6 +1319,17 @@ export class GlobalAttributesService {
     });
 
     if (!criticality) throw new NotFoundException('Criticality not found');
+
+    // Check if any assets reference this criticality
+    const assetCount = await this.assetRepository.count({
+      where: { criticalityId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this criticality because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
+    }
 
     await this.criticalityRepository.remove(criticality);
 
@@ -1371,7 +1397,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const categories = await this.categoryRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1387,7 +1412,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [categories, total] = await this.categoryRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -1444,10 +1468,7 @@ export class GlobalAttributesService {
     category.updatedBy = userId;
     await this.categoryRepository.save(category);
 
-    return {
-      message: 'Category updated successfully',
-      category,
-    };
+    return { message: 'Category updated successfully', category };
   }
 
   async deleteCategory(userId: number, siteId: number, categoryId: number) {
@@ -1466,6 +1487,17 @@ export class GlobalAttributesService {
     });
 
     if (!category) throw new NotFoundException('Category not found');
+
+    // Check if any assets reference this category
+    const assetCount = await this.assetRepository.count({
+      where: { categoryId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this category because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
+    }
 
     await this.categoryRepository.remove(category);
 
@@ -1533,7 +1565,6 @@ export class GlobalAttributesService {
 
     this.validatePagination(page, limit);
 
-    // If pagination is not provided, fetch all records
     if (page === undefined || limit === undefined) {
       const departments = await this.departmentRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
@@ -1549,7 +1580,6 @@ export class GlobalAttributesService {
       );
     }
 
-    // Otherwise, apply pagination
     const [departments, total] = await this.departmentRepository.findAndCount({
       where: { siteId, isActive: true, ...searchWhere },
       order: { createdAt: 'DESC' },
@@ -1606,10 +1636,7 @@ export class GlobalAttributesService {
     department.updatedBy = userId;
     await this.departmentRepository.save(department);
 
-    return {
-      message: 'Department updated successfully',
-      department,
-    };
+    return { message: 'Department updated successfully', department };
   }
 
   async deleteDepartment(userId: number, siteId: number, departmentId: number) {
@@ -1628,6 +1655,17 @@ export class GlobalAttributesService {
     });
 
     if (!department) throw new NotFoundException('Department not found');
+
+    // Check if any assets reference this department
+    const assetCount = await this.assetRepository.count({
+      where: { departmentId },
+    });
+
+    if (assetCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete this department because ${assetCount} asset(s) are currently using it. Please reassign them first.`,
+      );
+    }
 
     await this.departmentRepository.remove(department);
 

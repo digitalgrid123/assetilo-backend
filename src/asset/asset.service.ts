@@ -147,7 +147,6 @@ export class AssetService {
     siteId: number,
   ): Promise<void> {
     const promises = [
-      // Existing asset cache invalidations
       this.cacheService.del(ASSET_CACHE_KEYS.ASSET(assetId)),
       this.cacheService.del(ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId)),
       this.cacheService.delPattern(`asset:list:${siteId}:*`),
@@ -156,12 +155,9 @@ export class AssetService {
       this.cacheService.delPattern(`asset:${assetId}:documents:*`),
       this.cacheService.delPattern(`asset:${assetId}:updates:*`),
       this.cacheService.delPattern(`asset:${assetId}:audit:*`),
-
-      // ✅ NEW: Invalidate insight caches
       this.insightService.invalidateSiteInsightCaches(siteId),
     ];
 
-    // Also need to get organization ID and invalidate global caches
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
       select: ['organizationId'],
@@ -176,21 +172,16 @@ export class AssetService {
     await Promise.all(promises);
   }
 
-  // ✅ UPDATED: Invalidate site-level caches including insights
   private async invalidateSiteCaches(siteId: number): Promise<void> {
     const promises = [
-      // Existing site cache invalidations
       this.cacheService.delPattern(`asset:list:${siteId}:*`),
       this.cacheService.delPattern(`site:${siteId}:assets`),
       this.cacheService.delPattern(`site:${siteId}:issues:*`),
       this.cacheService.delPattern(`site:${siteId}:updates:*`),
       this.cacheService.delPattern(`site:${siteId}:audit:*`),
-
-      // ✅ NEW: Invalidate insight caches
       this.insightService.invalidateSiteInsightCaches(siteId),
     ];
 
-    // Get organization ID for global cache invalidation
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
       select: ['organizationId'],
@@ -205,14 +196,46 @@ export class AssetService {
     await Promise.all(promises);
   }
 
-  // ✅ OPTIMIZED: Cache user role lookup (5 min TTL)
+  // ✅ NEW: Invalidate all department-related issue/summary caches for an asset
+  private async invalidateDepartmentIssueCaches(
+    assetId: number,
+    siteId: number,
+  ): Promise<void> {
+    // Look up the asset's departmentId so we can target that dept's cache
+    const asset = await this.assetRepository.findOne({
+      where: { id: assetId },
+      select: ['departmentId'],
+    });
+
+    const promises: Promise<any>[] = [
+      // Bust all dept issue caches for this site (wildcard - safe fallback)
+      this.cacheService.delPattern(`dept:*:issues:*`),
+      this.cacheService.delPattern(`dept:*:asset:${assetId}:issues:*`),
+      this.cacheService.delPattern(`dept:summary:${siteId}:*`),
+    ];
+
+    // If we know the specific department, also bust its details cache
+    if (asset?.departmentId) {
+      promises.push(
+        this.cacheService.delPattern(`dept:${asset.departmentId}:issues:*`),
+        this.cacheService.del(
+          `dept:${asset.departmentId}:site:${siteId}:details`,
+        ),
+        this.cacheService.delPattern(
+          `dept:${asset.departmentId}:asset:${assetId}:issues:*`,
+        ),
+      );
+    }
+
+    await Promise.all(promises);
+  }
+
   private async checkUserRole(
     userId: number,
     siteId: number,
   ): Promise<SiteMemberRole> {
     const cacheKey = ASSET_CACHE_KEYS.USER_SITE_ROLE(userId, siteId);
 
-    // Check cache first
     const cached = await this.cacheService.get<SiteMemberRole>(cacheKey);
     if (cached) {
       return cached;
@@ -227,13 +250,11 @@ export class AssetService {
       throw new NotFoundException('Site not found');
     }
 
-    // Check if user is organization owner (SUPERADMIN)
     if (site.organization.createdBy === userId) {
       await this.cacheService.set(cacheKey, SiteMemberRole.SUPERADMIN, 300);
       return SiteMemberRole.SUPERADMIN;
     }
 
-    // Check if user is an ACTIVE member of this site
     const member = await this.siteMemberRepository.findOne({
       where: {
         siteId,
@@ -246,7 +267,6 @@ export class AssetService {
       throw new ForbiddenException('User is not a member of this site');
     }
 
-    // Cache the role for 5 minutes
     await this.cacheService.set(cacheKey, member.role, 300);
 
     return member.role;
@@ -707,7 +727,6 @@ export class AssetService {
       `Asset "${asset.name}" created`,
     );
 
-    // ✅ Invalidate site caches on creation
     await this.invalidateSiteCaches(siteId);
 
     const fullAsset = await this.getAssetDetails(userId, siteId, asset.id);
@@ -728,7 +747,6 @@ export class AssetService {
       throw new BadRequestException('Page must be greater than 0');
     }
 
-    // ✅ OPTIMIZED: Generate cache key based on filter parameters
     const filterHash = this.generateFilterHash(filterDto);
     const cacheKey = ASSET_CACHE_KEYS.ASSET_LIST(
       siteId,
@@ -822,7 +840,6 @@ export class AssetService {
       });
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     query = query.orderBy('asset.createdAt', 'DESC');
 
     const [assets, total] = await query
@@ -864,7 +881,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -877,7 +893,6 @@ export class AssetService {
   ): Promise<Partial<Asset> & { maintenanceUpToDate?: boolean }> {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache first
     const cacheKey = ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId);
     const cached = await this.cacheService.get<
       Partial<Asset> & { maintenanceUpToDate?: boolean }
@@ -914,7 +929,6 @@ export class AssetService {
 
     const formatted = this.formatAssetResponse(assetWithMaintenance);
 
-    // ✅ Cache for 10 minutes
     await this.cacheService.set(cacheKey, formatted, 600);
 
     return formatted;
@@ -1055,7 +1069,6 @@ export class AssetService {
       );
     }
 
-    // ✅ Invalidate caches on update
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1101,7 +1114,6 @@ export class AssetService {
     asset.updatedBy = userId;
     await this.assetRepository.save(asset);
 
-    // ✅ Invalidate caches on delete
     await this.invalidateAssetCaches(assetId, siteId);
 
     return { message: 'Asset deleted successfully' };
@@ -1166,7 +1178,6 @@ export class AssetService {
       }),
     );
 
-    // ✅ Invalidate caches on maintenance update
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1219,7 +1230,6 @@ export class AssetService {
       JSON.stringify(asset.maintenanceScheduleConfig),
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1259,7 +1269,6 @@ export class AssetService {
       asset.failureProbability.toString(),
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1309,7 +1318,6 @@ export class AssetService {
       updatedAsset.healthStatus?.name || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1359,7 +1367,6 @@ export class AssetService {
       updatedAsset.complianceStatus?.name || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1409,7 +1416,6 @@ export class AssetService {
       updatedAsset.criticality?.name || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1459,7 +1465,6 @@ export class AssetService {
       updatedAsset.assetState?.name || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1509,7 +1514,6 @@ export class AssetService {
       updatedAsset.assignedTo?.email || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1559,7 +1563,6 @@ export class AssetService {
       updatedAsset.maintainedBy?.email || 'null',
     );
 
-    // ✅ Invalidate caches
     await this.invalidateAssetCaches(assetId, siteId);
 
     return {
@@ -1592,7 +1595,6 @@ export class AssetService {
 
     await this.assetUpdateRepository.save(update);
 
-    // ✅ Invalidate site update caches
     await this.cacheService.delPattern(`site:${siteId}:updates:*`);
     await this.cacheService.delPattern(`asset:${assetId}:updates:*`);
 
@@ -1614,7 +1616,6 @@ export class AssetService {
   ) {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = ASSET_CACHE_KEYS.ASSET_UPDATES(assetId, page, limit);
     const cached = await this.cacheService.get<AssetUpdatesResponse>(cacheKey);
     if (cached) {
@@ -1658,7 +1659,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1690,7 +1690,6 @@ export class AssetService {
 
     await this.assetUpdateRepository.remove(update);
 
-    // ✅ Invalidate caches
     await this.cacheService.delPattern(`site:${siteId}:updates:*`);
     await this.cacheService.delPattern(`asset:${assetId}:updates:*`);
 
@@ -1728,7 +1727,6 @@ export class AssetService {
       `Document "${document.name}" added`,
     );
 
-    // ✅ Invalidate document caches
     await this.cacheService.delPattern(`asset:${assetId}:documents:*`);
 
     return {
@@ -1750,7 +1748,6 @@ export class AssetService {
   ) {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = ASSET_CACHE_KEYS.ASSET_DOCUMENTS(
       assetId,
       page,
@@ -1792,7 +1789,6 @@ export class AssetService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [documents, total] = await query
       .orderBy('document.createdAt', 'DESC')
       .skip(skip)
@@ -1814,7 +1810,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1846,7 +1841,6 @@ export class AssetService {
       `Document "${documentName}" removed`,
     );
 
-    // ✅ Invalidate document caches
     await this.cacheService.delPattern(`asset:${assetId}:documents:*`);
 
     return { message: 'Document deleted successfully' };
@@ -1863,7 +1857,6 @@ export class AssetService {
   ) {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateAuditFilterHash(search, actionType);
     const cacheKey = ASSET_CACHE_KEYS.ASSET_AUDIT(
       assetId,
@@ -1910,7 +1903,6 @@ export class AssetService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1945,7 +1937,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1961,7 +1952,6 @@ export class AssetService {
   ) {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateAuditFilterHash(search, actionType);
     const cacheKey = ASSET_CACHE_KEYS.SITE_AUDIT(
       siteId,
@@ -2002,7 +1992,6 @@ export class AssetService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -2039,7 +2028,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -2054,7 +2042,6 @@ export class AssetService {
   ) {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = ASSET_CACHE_KEYS.SITE_UPDATES(siteId, page, limit, search);
     const cached = await this.cacheService.get<SiteUpdatesResponse>(cacheKey);
     if (cached) {
@@ -2083,7 +2070,6 @@ export class AssetService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [updates, total] = await query
       .orderBy('update.createdAt', 'DESC')
       .skip(skip)
@@ -2116,7 +2102,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -2136,7 +2121,6 @@ export class AssetService {
       throw new BadRequestException('Page must be greater than 0');
     }
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateIssueFilterHash(filterDto);
     const cacheKey = ASSET_CACHE_KEYS.SITE_ISSUES(
       siteId,
@@ -2214,7 +2198,6 @@ export class AssetService {
       });
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)
@@ -2240,7 +2223,6 @@ export class AssetService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -2301,8 +2283,11 @@ export class AssetService {
       `Issue "${issue.name}" deleted`,
     );
 
-    // ✅ Invalidate issue caches
-    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
+    // ✅ Invalidate site-level AND department-level issue caches
+    await Promise.all([
+      this.cacheService.delPattern(`site:${siteId}:issues:*`),
+      this.invalidateDepartmentIssueCaches(issue.assetId, siteId),
+    ]);
 
     return { message: 'Issue deleted successfully' };
   }
@@ -2361,8 +2346,11 @@ export class AssetService {
       `Issue "${issue.name}" reported`,
     );
 
-    // ✅ Invalidate issue caches
-    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
+    // ✅ Invalidate site-level AND department-level issue caches
+    await Promise.all([
+      this.cacheService.delPattern(`site:${siteId}:issues:*`),
+      this.invalidateDepartmentIssueCaches(createIssueDto.assetId, siteId),
+    ]);
 
     const fullIssue = await this.assetIssueRepository.findOne({
       where: { id: issue.id },
@@ -2490,8 +2478,11 @@ export class AssetService {
       );
     }
 
-    // ✅ Invalidate issue caches
-    await this.cacheService.delPattern(`site:${siteId}:issues:*`);
+    // ✅ Invalidate site-level AND department-level issue caches
+    await Promise.all([
+      this.cacheService.delPattern(`site:${siteId}:issues:*`),
+      this.invalidateDepartmentIssueCaches(issue.assetId, siteId),
+    ]);
 
     return {
       message: 'Issue updated successfully',
@@ -2499,7 +2490,6 @@ export class AssetService {
     };
   }
 
-  // ✅ Helper method to generate filter hash for caching
   private generateFilterHash(filterDto: AssetFilterDto): string {
     const filters = [
       filterDto.search || '',
@@ -2520,7 +2510,6 @@ export class AssetService {
     return createHash('md5').update(filters).digest('hex');
   }
 
-  // ✅ Helper method to generate audit filter hash
   private generateAuditFilterHash(
     search?: string,
     actionType?: AuditActionType,
@@ -2529,7 +2518,6 @@ export class AssetService {
     return createHash('md5').update(filters).digest('hex');
   }
 
-  // ✅ Helper method to generate issue filter hash
   private generateIssueFilterHash(filterDto: AssetIssueFilterDto): string {
     const filters = [
       filterDto.search || '',
