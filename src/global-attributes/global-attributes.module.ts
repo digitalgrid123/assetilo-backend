@@ -14,6 +14,7 @@ import { SiteMember } from '../organization/entities/site-member.entity';
 import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
 import { CacheModule } from '../cache/cache.module';
+import { Asset } from '../asset/entities/asset.entity';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { CacheModule } from '../cache/cache.module';
       Site,
       Organization,
       SiteMember,
+      Asset, // <-- ADD THIS
     ]),
     CacheModule,
   ],
