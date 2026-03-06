@@ -35,7 +35,7 @@ export class EmailService {
       return { success: true };
     } catch (error) {
       console.error('Error sending email:', error);
-      throw new Error('Failed to send verification email');
+      throw new Error('Failed to send verification email', { cause: error });
     }
   }
 
@@ -66,7 +66,7 @@ export class EmailService {
       return { success: true };
     } catch (error) {
       console.error('Error sending invitation email:', error);
-      throw new Error('Failed to send invitation email');
+      throw new Error('Failed to send invitation email', { cause: error });
     }
   }
 
@@ -94,7 +94,9 @@ export class EmailService {
       return { success: true };
     } catch (error) {
       console.error('Error sending rejection notification email:', error);
-      throw new Error('Failed to send rejection notification');
+      throw new Error('Failed to send rejection notification', {
+        cause: error,
+      });
     }
   }
 

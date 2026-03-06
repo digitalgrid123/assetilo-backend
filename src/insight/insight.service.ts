@@ -84,6 +84,18 @@ export class InsightService {
     private cacheService: CacheService,
   ) {}
 
+  public async checkUserOrganizationAccess(
+    userId: number,
+    organizationId: number,
+  ): Promise<void> {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+  }
+
   // ─── Helper: parse date range to days ────────────────────────────────────────
 
   private parseDateRange(startDate?: string, endDate?: string): number {
@@ -97,8 +109,7 @@ export class InsightService {
   }
 
   // ─── Auth helpers ─────────────────────────────────────────────────────────────
-
-  private async checkUserRole(
+  public async checkUserRole(
     userId: number,
     siteId: number,
   ): Promise<SiteMemberRole> {

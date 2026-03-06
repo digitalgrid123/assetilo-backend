@@ -12,9 +12,15 @@ import { AssetState } from '../global-attributes/entities/asset-state.entity';
 import { HealthStatus } from '../global-attributes/entities/health-status.entity';
 import { ComplianceStatus } from '../global-attributes/entities/compliance-status.entity';
 import { CacheModule } from '../cache/cache.module';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AgentAlert } from './entities/agent-alert.entity';
+import { UtilizationAgentService } from './agents/utilization-agent.service';
+import { FinanceAgentService } from './agents/finance-agent.service';
+import { HealthAgentService } from './agents/health-agent.service';
 
 @Module({
   imports: [
+    ScheduleModule.forRoot(),
     TypeOrmModule.forFeature([
       Asset,
       AssetIssue,
@@ -26,11 +32,22 @@ import { CacheModule } from '../cache/cache.module';
       AssetState,
       HealthStatus,
       ComplianceStatus,
+      AgentAlert,
     ]),
     CacheModule,
   ],
   controllers: [InsightController],
-  providers: [InsightService],
-  exports: [InsightService],
+  providers: [
+    InsightService,
+    HealthAgentService,
+    FinanceAgentService,
+    UtilizationAgentService,
+  ],
+  exports: [
+    InsightService,
+    HealthAgentService,
+    FinanceAgentService,
+    UtilizationAgentService,
+  ],
 })
 export class InsightModule {}
