@@ -24,7 +24,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     ]);
 
     if (isPublic) {
-      return true; // ✅ Skip authentication
+      return true;
     }
 
     return super.canActivate(context);

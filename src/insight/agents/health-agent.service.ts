@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
-import OpenAI from 'openai';
 import { Asset } from '../../asset/entities/asset.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
@@ -24,6 +23,7 @@ import {
   DEFAULT_THRESHOLDS,
   AgentAnalysisResult,
 } from '../types/agent.types';
+import { OpenAIService } from '../../shared/services/openai.service';
 
 export type HealthAnalysisData = {
   type: string;
@@ -46,7 +46,6 @@ type HealthMetricsPayload = Record<
 @Injectable()
 export class HealthAgentService {
   private readonly logger = new Logger(HealthAgentService.name);
-  private readonly openai: OpenAI;
   private readonly enabled: boolean;
 
   constructor(
@@ -58,10 +57,8 @@ export class HealthAgentService {
     private alertRepository: Repository<AgentAlert>,
     private cacheService: CacheService,
     private configService: ConfigService,
+    private openaiService: OpenAIService,
   ) {
-    this.openai = new OpenAI({
-      apiKey: this.configService.get<string>('OPENAI_API_KEY'),
-    });
     this.enabled = this.configService.get<boolean>(
       'AGENT_HEALTH_CHECK_ENABLED',
       true,
@@ -458,7 +455,8 @@ export class HealthAgentService {
         threshold: DEFAULT_THRESHOLDS.health,
       });
 
-      const completion = await this.openai.chat.completions.create({
+      const openai = this.openaiService.getClient();
+      const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
         max_tokens: 300,
         temperature: 0.3,
@@ -471,6 +469,10 @@ export class HealthAgentService {
           },
         ],
       });
+
+      if (completion.usage?.total_tokens) {
+        this.openaiService.trackTokenUsage(completion.usage.total_tokens);
+      }
 
       const aiResponse = completion.choices[0]?.message?.content ?? '';
 

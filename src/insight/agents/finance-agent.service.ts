@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
-import OpenAI from 'openai';
 import { Asset } from '../../asset/entities/asset.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
@@ -24,6 +23,7 @@ import {
   DEFAULT_THRESHOLDS,
   AgentAnalysisResult,
 } from '../types/agent.types';
+import { OpenAIService } from '../../shared/services/openai.service';
 
 interface FinanceAnalysisData {
   type: string;
@@ -42,7 +42,6 @@ type FinanceMetricsPayload = Record<string, string | number | undefined>;
 @Injectable()
 export class FinanceAgentService {
   private readonly logger = new Logger(FinanceAgentService.name);
-  private readonly openai: OpenAI;
 
   constructor(
     @InjectRepository(Asset) private assetRepository: Repository<Asset>,
@@ -53,10 +52,8 @@ export class FinanceAgentService {
     private alertRepository: Repository<AgentAlert>,
     private cacheService: CacheService,
     private configService: ConfigService,
+    private openaiService: OpenAIService,
   ) {
-    this.openai = new OpenAI({
-      apiKey: this.configService.get<string>('OPENAI_API_KEY'),
-    });
     this.logger.log('Finance Agent initialized');
   }
 
@@ -388,7 +385,8 @@ export class FinanceAgentService {
         threshold: DEFAULT_THRESHOLDS.finance,
       });
 
-      const completion = await this.openai.chat.completions.create({
+      const openai = this.openaiService.getClient();
+      const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
         max_tokens: 300,
         temperature: 0.3,
@@ -400,6 +398,10 @@ export class FinanceAgentService {
           },
         ],
       });
+
+      if (completion.usage?.total_tokens) {
+        this.openaiService.trackTokenUsage(completion.usage.total_tokens);
+      }
 
       const aiResponse = completion.choices[0]?.message?.content ?? '';
 

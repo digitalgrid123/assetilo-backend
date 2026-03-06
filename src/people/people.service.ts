@@ -33,8 +33,8 @@ import {
   UpdatePersonNoteDto,
 } from './dto/person-note.dto';
 import { CacheService } from '../cache/cache.service';
+import { PermissionService } from '../shared/services/permission.service';
 
-// ✅ Cache key constants
 const PEOPLE_CACHE_KEYS = {
   PEOPLE_LIST: (
     siteId: number,
@@ -97,9 +97,9 @@ export class PeopleService {
     @InjectRepository(Department)
     private departmentRepository: Repository<Department>,
     private cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
-  // ✅ OPTIMIZED: Invalidate person caches
   private async invalidatePersonCaches(
     siteId: number,
     personId: number,
@@ -120,40 +120,8 @@ export class PeopleService {
     return createHash('md5').update(filterStr).digest('hex');
   }
 
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
-  }
-
   private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     return true;
   }
 
@@ -162,7 +130,7 @@ export class PeopleService {
     siteId: number,
     taskId: number,
   ): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role === SiteMemberRole.SUPERADMIN ||
@@ -235,7 +203,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateFilterHash({
       search: filterDto.search,
       sortBy: filterDto.sortBy,
@@ -371,7 +338,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -490,7 +456,6 @@ export class PeopleService {
   > {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache first
     const cacheKey = PEOPLE_CACHE_KEYS.PERSON_DETAILS(siteId, personId);
     const cached = await this.cacheService.get<
       PersonDetailsDto & {
@@ -585,7 +550,6 @@ export class PeopleService {
       lastActivities: lastActivities,
     };
 
-    // ✅ Cache for 10 minutes
     await this.cacheService.set(cacheKey, response, 600);
 
     return response;
@@ -645,7 +609,6 @@ export class PeopleService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     query = query.orderBy('asset.createdAt', 'DESC');
 
     let assets: Asset[];
@@ -656,7 +619,6 @@ export class PeopleService {
       const validLimit = Math.min(limit || 10, 100);
       const skip = (currentPage - 1) * validLimit;
 
-      // ✅ OPTIMIZED: Check cache
       const searchHash = search
         ? createHash('md5').update(search).digest('hex')
         : 'none';
@@ -700,7 +662,6 @@ export class PeopleService {
         },
       };
 
-      // ✅ Cache for 5 minutes
       await this.cacheService.set(cacheKey, response, 300);
 
       return response;
@@ -749,7 +710,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateFilterHash({
       status: filterDto.status,
       priority: filterDto.priority,
@@ -805,7 +765,6 @@ export class PeopleService {
       });
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first (secondary sort by dueDate ASC for priority)
     const [tasks, total] = await query
       .orderBy('task.createdAt', 'DESC')
       .addOrderBy('task.dueDate', 'ASC')
@@ -828,7 +787,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -879,7 +837,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, createTaskDto.assignedToId);
 
     return savedTask;
@@ -915,7 +872,6 @@ export class PeopleService {
         userId,
       );
 
-      // ✅ Invalidate person caches
       await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
@@ -955,7 +911,6 @@ export class PeopleService {
         userId,
       );
 
-      // ✅ Invalidate person caches
       await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
@@ -977,7 +932,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = `people:${personId}:activity:${siteId}:${page}:${validLimit}`;
 
     const cached = await this.cacheService.get<{
@@ -1005,7 +959,6 @@ export class PeopleService {
       .where('log.userId = :personId', { personId })
       .andWhere('log.siteId = :siteId', { siteId });
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1027,7 +980,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1049,7 +1001,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with search hash
     const searchHash = search
       ? createHash('md5').update(search).digest('hex')
       : 'none';
@@ -1086,7 +1037,6 @@ export class PeopleService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [notes, total] = await query
       .orderBy('note.createdAt', 'DESC')
       .skip(skip)
@@ -1108,7 +1058,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1141,7 +1090,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, personId);
 
     return savedNote;
@@ -1176,7 +1124,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, note.userId);
 
     return updatedNote;
@@ -1205,7 +1152,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, note.userId);
   }
 

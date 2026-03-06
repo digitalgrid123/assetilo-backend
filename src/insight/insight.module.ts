@@ -17,10 +17,13 @@ import { AgentAlert } from './entities/agent-alert.entity';
 import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { FinanceAgentService } from './agents/finance-agent.service';
 import { HealthAgentService } from './agents/health-agent.service';
+import { OpenAIService } from '../shared/services/openai.service';
+import { ConfigModule } from '@nestjs/config';
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
+    ConfigModule,
     TypeOrmModule.forFeature([
       Asset,
       AssetIssue,
@@ -42,6 +45,7 @@ import { HealthAgentService } from './agents/health-agent.service';
     HealthAgentService,
     FinanceAgentService,
     UtilizationAgentService,
+    OpenAIService,
   ],
   exports: [
     InsightService,

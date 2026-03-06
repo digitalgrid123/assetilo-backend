@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -18,7 +19,6 @@ import { Site } from '../organization/entities/site.entity';
 import {
   SiteMember,
   SiteMemberRole,
-  InvitationStatus,
 } from '../organization/entities/site-member.entity';
 import { User } from '../auth/entities/user.entity';
 import { CreateAssetDto } from './dto/create-asset.dto';
@@ -46,6 +46,7 @@ import {
   UpdateAssetIssueDto,
 } from './dto/asset-issue.dto';
 import { CacheService } from '../cache/cache.service';
+import { ASSET_TAG } from '../shared/constants/app.constant';
 import {
   AssetDocumentsResponse,
   AssetIssuesResponse,
@@ -56,8 +57,8 @@ import {
   SiteUpdatesResponse,
 } from './types/asset-response.types';
 import { InsightService } from '../insight/insight.service';
+import { PermissionService } from '../shared/services/permission.service';
 
-// ✅ Cache key constants for Asset Service
 const ASSET_CACHE_KEYS = {
   ASSET: (assetId: number) => `asset:${assetId}`,
   ASSET_LIST: (
@@ -140,6 +141,7 @@ export class AssetService {
     private assetIssueRepository: Repository<AssetIssue>,
     private cacheService: CacheService,
     private insightService: InsightService,
+    private permissionService: PermissionService,
   ) {}
 
   private async invalidateAssetCaches(
@@ -158,10 +160,7 @@ export class AssetService {
       this.insightService.invalidateSiteInsightCaches(siteId),
     ];
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      select: ['organizationId'],
-    });
+    const site = await this.permissionService.getSiteWithOrg(siteId);
 
     if (site) {
       promises.push(
@@ -170,6 +169,20 @@ export class AssetService {
     }
 
     await Promise.all(promises);
+  }
+
+  private async getSiteWithOrg(siteId: number): Promise<Site | null> {
+    const cacheKey = `site:${siteId}:with-org`;
+    const cached = await this.cacheService.get<Site>(cacheKey);
+    if (cached) return cached;
+
+    const site = await this.permissionService.getSiteWithOrg(siteId);
+
+    if (site) {
+      await this.cacheService.set(cacheKey, site, 3600);
+    }
+
+    return site;
   }
 
   private async invalidateSiteCaches(siteId: number): Promise<void> {
@@ -182,10 +195,7 @@ export class AssetService {
       this.insightService.invalidateSiteInsightCaches(siteId),
     ];
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      select: ['organizationId'],
-    });
+    const site = await this.permissionService.getSiteWithOrg(siteId);
 
     if (site) {
       promises.push(
@@ -196,25 +206,21 @@ export class AssetService {
     await Promise.all(promises);
   }
 
-  // ✅ NEW: Invalidate all department-related issue/summary caches for an asset
   private async invalidateDepartmentIssueCaches(
     assetId: number,
     siteId: number,
   ): Promise<void> {
-    // Look up the asset's departmentId so we can target that dept's cache
     const asset = await this.assetRepository.findOne({
       where: { id: assetId },
       select: ['departmentId'],
     });
 
     const promises: Promise<any>[] = [
-      // Bust all dept issue caches for this site (wildcard - safe fallback)
       this.cacheService.delPattern(`dept:*:issues:*`),
       this.cacheService.delPattern(`dept:*:asset:${assetId}:issues:*`),
       this.cacheService.delPattern(`dept:summary:${siteId}:*`),
     ];
 
-    // If we know the specific department, also bust its details cache
     if (asset?.departmentId) {
       promises.push(
         this.cacheService.delPattern(`dept:${asset.departmentId}:issues:*`),
@@ -230,50 +236,8 @@ export class AssetService {
     await Promise.all(promises);
   }
 
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const cacheKey = ASSET_CACHE_KEYS.USER_SITE_ROLE(userId, siteId);
-
-    const cached = await this.cacheService.get<SiteMemberRole>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    if (site.organization.createdBy === userId) {
-      await this.cacheService.set(cacheKey, SiteMemberRole.SUPERADMIN, 300);
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    await this.cacheService.set(cacheKey, member.role, 300);
-
-    return member.role;
-  }
-
   private async canCreate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
     return [
       SiteMemberRole.SUPERADMIN,
       SiteMemberRole.SITE_ADMIN,
@@ -282,7 +246,7 @@ export class AssetService {
   }
 
   private async canUpdate(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
     return [
       SiteMemberRole.SUPERADMIN,
       SiteMemberRole.SITE_ADMIN,
@@ -291,14 +255,14 @@ export class AssetService {
   }
 
   private async canDelete(userId: number, siteId: number): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
     return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
       role,
     );
   }
 
   private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     return true;
   }
 
@@ -399,10 +363,12 @@ export class AssetService {
         return nextDate;
 
       case MaintenanceScheduleFrequency.CUSTOM:
-        if (config.customDays && config.customDays.length > 0) {
-          return this.getNextCustomDate(startDate, config.customDays);
+        if (!config.customDays || config.customDays.length === 0) {
+          throw new BadRequestException(
+            'Custom maintenance schedule requires customDays',
+          );
         }
-        return null;
+        return this.getNextCustomDate(startDate, config.customDays);
 
       default: {
         const frequency = config.frequency as string;
@@ -461,10 +427,12 @@ export class AssetService {
         return lastDate;
 
       case MaintenanceScheduleFrequency.CUSTOM:
-        if (config.customDays && config.customDays.length > 0) {
-          return this.getLastCustomDate(startDate, config.customDays);
+        if (!config.customDays || config.customDays.length === 0) {
+          throw new BadRequestException(
+            'Custom maintenance schedule requires customDays',
+          );
         }
-        return null;
+        return this.getLastCustomDate(startDate, config.customDays);
 
       default: {
         const frequency = config.frequency as string;
@@ -514,10 +482,7 @@ export class AssetService {
   }
 
   private async generateAssetTagId(siteId: number): Promise<string> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const site = await this.permissionService.getSiteWithOrg(siteId);
 
     if (!site) {
       throw new NotFoundException('Site not found');
@@ -525,25 +490,51 @@ export class AssetService {
 
     const orgInitials = site.organization.name
       .replace(/[^a-zA-Z0-9]/g, '')
-      .substring(0, 3)
+      .substring(0, ASSET_TAG.PREFIX_LENGTH)
       .toUpperCase();
 
-    let counter = 1;
-    let assetTagId = `${orgInitials}-AST-${counter}`;
+    // Get the highest existing counter for this organization prefix
+    const lastAsset = await this.assetRepository
+      .createQueryBuilder('asset')
+      .where('asset.assetTagId LIKE :prefix', {
+        prefix: `${orgInitials}-AST-%`,
+      })
+      .orderBy(
+        `CAST(SUBSTRING(asset.assetTagId, ${orgInitials.length + 6}) AS UNSIGNED)`,
+        'DESC',
+      )
+      .getOne();
 
-    let exists = await this.assetRepository.findOne({
-      where: { assetTagId },
-    });
-
-    while (exists) {
-      counter++;
-      assetTagId = `${orgInitials}-AST-${counter}`;
-      exists = await this.assetRepository.findOne({
-        where: { assetTagId },
-      });
+    let startCounter = 1;
+    if (lastAsset?.assetTagId) {
+      const match = lastAsset.assetTagId.match(/-AST-(\d+)$/);
+      if (match) {
+        startCounter = parseInt(match[1], 10) + 1;
+      }
     }
 
-    return assetTagId;
+    // Try generating tags starting from the next available number
+    // This handles race conditions by checking existence before returning
+    for (
+      let counter = startCounter;
+      counter <= startCounter + ASSET_TAG.MAX_RETRIES;
+      counter++
+    ) {
+      const assetTagId = `${orgInitials}-AST-${counter}`;
+
+      const exists = await this.assetRepository.findOne({
+        where: { assetTagId },
+      });
+
+      if (!exists) {
+        return assetTagId;
+      }
+    }
+
+    // If we've exhausted retries, throw error
+    throw new ConflictException(
+      `Unable to generate unique asset tag ID for organization ${site.organization.name} after ${ASSET_TAG.MAX_RETRIES} attempts. Consider archiving old assets.`,
+    );
   }
 
   private async createAuditLog(
@@ -657,16 +648,42 @@ export class AssetService {
     siteId: number,
     createAssetDto: CreateAssetDto,
   ) {
-    await this.canCreate(userId, siteId);
+    await this.permissionService.canCreate(userId, siteId);
 
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
+    const site = await this.permissionService.getSiteWithOrg(siteId);
 
     if (!site) {
       throw new NotFoundException('Site not found');
     }
+
+    if (createAssetDto.assetTagId) {
+      const existing = await this.assetRepository.findOne({
+        where: { assetTagId: createAssetDto.assetTagId },
+      });
+      if (existing) {
+        throw new ConflictException(
+          `Asset tag "${createAssetDto.assetTagId}" already exists`,
+        );
+      }
+    }
+
+    if (
+      (createAssetDto.maintenanceScheduleConfig
+        ?.frequency as MaintenanceScheduleFrequency) ===
+      MaintenanceScheduleFrequency.CUSTOM
+    ) {
+      if (
+        !createAssetDto.maintenanceScheduleConfig?.customDays ||
+        createAssetDto.maintenanceScheduleConfig.customDays.length === 0
+      ) {
+        throw new BadRequestException(
+          'Custom maintenance schedule requires customDays',
+        );
+      }
+    }
+    const assetTagId = createAssetDto.assetTagId
+      ? createAssetDto.assetTagId
+      : await this.generateAssetTagId(siteId);
 
     const toNumber = (value: any): number | null => {
       if (value === null || value === undefined) return null;
@@ -676,7 +693,7 @@ export class AssetService {
 
     const assetData: Partial<Asset> = {
       name: createAssetDto.name,
-      assetTagId: createAssetDto.assetTagId || null,
+      assetTagId: assetTagId, // ✅ Use the generated or provided tag
       assetImage: createAssetDto.assetImage || null,
       description: createAssetDto.description || null,
       purchaseDate: createAssetDto.purchaseDate || null,
@@ -736,7 +753,6 @@ export class AssetService {
       asset: fullAsset,
     };
   }
-
   async getAssets(userId: number, siteId: number, filterDto: AssetFilterDto) {
     await this.canRead(userId, siteId);
 
@@ -1023,6 +1039,20 @@ export class AssetService {
         );
         newValues.push('maintenanceScheduleConfig: null');
       } else {
+        if (
+          (updateAssetDto.maintenanceScheduleConfig
+            .frequency as MaintenanceScheduleFrequency) ===
+          MaintenanceScheduleFrequency.CUSTOM
+        ) {
+          if (
+            !updateAssetDto.maintenanceScheduleConfig.customDays ||
+            updateAssetDto.maintenanceScheduleConfig.customDays.length === 0
+          ) {
+            throw new BadRequestException(
+              'Custom maintenance schedule requires customDays',
+            );
+          }
+        }
         const oldSchedule = asset.maintenanceScheduleConfig;
         const newSchedule = {
           frequency: updateAssetDto.maintenanceScheduleConfig.frequency,
@@ -1203,6 +1233,17 @@ export class AssetService {
     }
 
     const oldSchedule = asset.maintenanceScheduleConfig;
+
+    if (
+      (scheduleDto.frequency as MaintenanceScheduleFrequency) ===
+      MaintenanceScheduleFrequency.CUSTOM
+    ) {
+      if (!scheduleDto.customDays || scheduleDto.customDays.length === 0) {
+        throw new BadRequestException(
+          'Custom maintenance schedule requires customDays',
+        );
+      }
+    }
 
     asset.maintenanceScheduleFrequency = scheduleDto.frequency;
     asset.maintenanceScheduleConfig = {
@@ -1680,7 +1721,7 @@ export class AssetService {
       throw new NotFoundException('Update not found');
     }
 
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
     if (
       update.createdBy !== userId &&
       ![SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(role)
@@ -2283,7 +2324,6 @@ export class AssetService {
       `Issue "${issue.name}" deleted`,
     );
 
-    // ✅ Invalidate site-level AND department-level issue caches
     await Promise.all([
       this.cacheService.delPattern(`site:${siteId}:issues:*`),
       this.invalidateDepartmentIssueCaches(issue.assetId, siteId),
@@ -2297,7 +2337,7 @@ export class AssetService {
     siteId: number,
     createIssueDto: CreateAssetIssueDto,
   ) {
-    await this.canCreate(userId, siteId);
+    await this.permissionService.canCreate(userId, siteId);
 
     const asset = await this.assetRepository.findOne({
       where: { id: createIssueDto.assetId, siteId, isActive: true },
@@ -2346,7 +2386,6 @@ export class AssetService {
       `Issue "${issue.name}" reported`,
     );
 
-    // ✅ Invalidate site-level AND department-level issue caches
     await Promise.all([
       this.cacheService.delPattern(`site:${siteId}:issues:*`),
       this.invalidateDepartmentIssueCaches(createIssueDto.assetId, siteId),
@@ -2478,7 +2517,6 @@ export class AssetService {
       );
     }
 
-    // ✅ Invalidate site-level AND department-level issue caches
     await Promise.all([
       this.cacheService.delPattern(`site:${siteId}:issues:*`),
       this.invalidateDepartmentIssueCaches(issue.assetId, siteId),

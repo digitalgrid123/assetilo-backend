@@ -11,7 +11,6 @@ import { Site } from '../organization/entities/site.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import {
   SiteMember,
-  SiteMemberRole,
   InvitationStatus,
 } from '../organization/entities/site-member.entity';
 import { Category } from '../global-attributes/entities/category.entity';
@@ -29,6 +28,7 @@ import {
   SiteUtilization,
   TrendDataPoint,
 } from './types/insight-response.types';
+import { PermissionService } from '../shared/services/permission.service';
 
 const INSIGHT_CACHE_KEYS = {
   SITE_DASHBOARD: (siteId: number) => `insight:dashboard:site:${siteId}`,
@@ -82,6 +82,7 @@ export class InsightService {
     @InjectRepository(ComplianceStatus)
     private complianceStatusRepository: Repository<ComplianceStatus>,
     private cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
   public async checkUserOrganizationAccess(
@@ -109,37 +110,6 @@ export class InsightService {
   }
 
   // ─── Auth helpers ─────────────────────────────────────────────────────────────
-  public async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
-  }
 
   private async canAccessOrganization(
     userId: number,
@@ -1026,7 +996,7 @@ export class InsightService {
     userId: number,
     siteId: number,
   ): Promise<SiteDashboard> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const cacheKey = INSIGHT_CACHE_KEYS.SITE_DASHBOARD(siteId);
     const cached = await this.cacheService.get<SiteDashboard>(cacheKey);
@@ -1084,7 +1054,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.TOTAL_ASSETS_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1100,7 +1070,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.GOOD_HEALTH_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1116,7 +1086,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.NEEDING_REPAIR_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1132,7 +1102,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.LOST_MISSING_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1148,7 +1118,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.COMPLIANCE_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1164,7 +1134,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.ASSET_UTILIZATION_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);

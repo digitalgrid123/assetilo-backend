@@ -26,6 +26,11 @@ import {
   CHAT_CACHE_KEYS,
   RATE_LIMIT_KEYS,
 } from '../shared/constants/cache-keys.constant';
+import {
+  PAGINATION,
+  CACHE_TTL,
+  RATE_LIMIT,
+} from '../shared/constants/app.constant';
 import { InputSanitizer } from './utils/input-sanitizer.util';
 import {
   QuestionClassifier,
@@ -47,11 +52,7 @@ import {
   MessageListResult,
   SessionListResult,
 } from '../insight/types/chat-response.types';
-
-// FIX (TS4053): Types live in a dedicated shared file so that both ChatService
-// and ChatController can import them by name. When the types were declared
-// inline in chat.service.ts, the compiler could not resolve them from the
-// controller's perspective ("return type from external module cannot be named").
+import { OpenAIService } from '../shared/services/openai.service';
 
 const CONVERSATION_HISTORY_PAIRS = 5;
 
@@ -89,7 +90,6 @@ function isOpenAIError(err: unknown): err is OpenAIErrorShape {
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
-  private readonly openai: OpenAI;
   private readonly maxTokens: number;
   private readonly timeout: number;
   private readonly rateLimitPerHour: number;
@@ -109,11 +109,8 @@ export class ChatService {
     private userRepository: Repository<User>,
     private cacheService: CacheService,
     private configService: ConfigService,
+    private openaiService: OpenAIService,
   ) {
-    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
-    if (!apiKey) throw new Error('OPENAI_API_KEY is required');
-
-    this.openai = new OpenAI({ apiKey });
     this.maxTokens = parseInt(
       this.configService.get<string>('CHAT_MAX_TOKENS', '800'),
       10,
@@ -121,15 +118,11 @@ export class ChatService {
     this.timeout = this.configService.get<number>('CHAT_TIMEOUT_MS', 30000);
     this.rateLimitPerHour = this.configService.get<number>(
       'CHAT_RATE_LIMIT_PER_HOUR',
-      100,
+      RATE_LIMIT.CHAT_PER_HOUR,
     );
 
     this.logger.log('ChatService initialized');
   }
-
-  // ═══════════════════════════════════════════════════════════════
-  // SESSION MANAGEMENT
-  // ═══════════════════════════════════════════════════════════════
 
   async createSession(
     userId: number,
@@ -174,8 +167,11 @@ export class ChatService {
       await this.checkUserAccess(userId, dto.siteId);
     }
 
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 10, 100);
+    const page = dto.page ?? PAGINATION.DEFAULT_PAGE;
+    const limit = Math.min(
+      dto.limit ?? PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
     const cacheKey = CHAT_CACHE_KEYS.SESSION_LIST(
       userId,
       dto.siteId ?? 0,
@@ -257,7 +253,9 @@ export class ChatService {
     updateDto: UpdateSessionDto,
   ): Promise<ChatSession> {
     const session = await this.getSessionWithAccess(userId, sessionId);
-    if (updateDto.title) session.title = updateDto.title.substring(0, 255);
+    if (updateDto.title) {
+      session.title = updateDto.title.substring(0, 255);
+    }
     const updated = await this.sessionRepository.save(session);
     await this.invalidateSessionCaches(userId, session.siteId, sessionId);
     return updated;
@@ -269,10 +267,6 @@ export class ChatService {
     await this.sessionRepository.save(session);
     await this.invalidateSessionCaches(userId, session.siteId, sessionId);
   }
-
-  // ═══════════════════════════════════════════════════════════════
-  // MESSAGE HANDLING
-  // ═══════════════════════════════════════════════════════════════
 
   async sendMessage(
     userId: number,
@@ -310,7 +304,7 @@ export class ChatService {
         response.mode,
       );
 
-      session.lastMessage = response.content.substring(0, 500);
+      session.lastMessage = response.content?.substring(0, 255) ?? '';
       session.updatedAt = new Date();
       await this.sessionRepository.save(session);
 
@@ -346,8 +340,11 @@ export class ChatService {
   ): Promise<MessageListResult> {
     await this.getSessionWithAccess(userId, sessionId);
 
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 50, 100);
+    const page = dto.page ?? PAGINATION.DEFAULT_PAGE;
+    const limit = Math.min(
+      dto.limit ?? PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
     const cacheKey = CHAT_CACHE_KEYS.MESSAGE_LIST(sessionId, page, limit);
 
     const cached = await this.cacheService.get<MessageListResult>(cacheKey);
@@ -374,13 +371,9 @@ export class ChatService {
       },
     };
 
-    await this.cacheService.set(cacheKey, result, 300);
+    await this.cacheService.set(cacheKey, result, CACHE_TTL.SHORT);
     return result;
   }
-
-  // ═══════════════════════════════════════════════════════════════
-  // CORE AI LOGIC
-  // ═══════════════════════════════════════════════════════════════
 
   private async processQuestion(
     userId: number,
@@ -568,7 +561,7 @@ export class ChatService {
     await this.cacheService.set(
       CHAT_CACHE_KEYS.LAST_INSIGHT(asset.id),
       response.content,
-      86400,
+      CACHE_TTL.EXTRA_LONG,
     );
 
     if (siteId) {
@@ -609,8 +602,9 @@ export class ChatService {
         { role: 'user', content: userMessage },
       ];
 
+      const openai = this.openaiService.getClient();
       const result = await Promise.race([
-        this.openai.chat.completions.create({
+        openai.chat.completions.create({
           model: 'gpt-4o-mini',
           max_tokens: this.maxTokens,
           temperature: 0.5,
@@ -619,9 +613,14 @@ export class ChatService {
         timeoutPromise,
       ]);
 
+      const tokensUsed = result.usage?.total_tokens || 0;
+      if (tokensUsed > 0) {
+        this.openaiService.trackTokenUsage(tokensUsed);
+      }
+
       return {
         content: result.choices[0]?.message?.content ?? '',
-        tokensUsed: result.usage?.total_tokens,
+        tokensUsed,
       };
     } catch (error) {
       // Guard: narrows `unknown` to `Error` so we can pass it as `cause`
@@ -693,10 +692,6 @@ export class ChatService {
     };
   }
 
-  // ═══════════════════════════════════════════════════════════════
-  // HELPERS
-  // ═══════════════════════════════════════════════════════════════
-
   private async getRecentHistory(
     sessionId: number,
   ): Promise<Array<{ role: 'user' | 'assistant'; content: string }>> {
@@ -721,7 +716,7 @@ export class ChatService {
           m.role === MessageRole.USER
             ? ('user' as const)
             : ('assistant' as const),
-        content: m.content.substring(0, 500),
+        content: m.content?.substring(0, 255) ?? '',
       }));
   }
 
@@ -856,7 +851,7 @@ export class ChatService {
         'Rate limit exceeded. Please try again later.',
       );
     }
-    await this.cacheService.set(key, (current ?? 0) + 1, 3600);
+    await this.cacheService.set(key, (current ?? 0) + 1, CACHE_TTL.LONG);
   }
 
   private async saveSessionContext(
@@ -896,7 +891,9 @@ export class ChatService {
     sessionId: number,
     firstMessage: string,
   ): Promise<void> {
-    const title = firstMessage.substring(0, 50);
+    if (!firstMessage) return;
+
+    const title = firstMessage.substring(0, 255);
     await this.sessionRepository.update(sessionId, {
       title: title.length < firstMessage.length ? `${title}...` : title,
     });

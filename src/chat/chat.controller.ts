@@ -26,12 +26,6 @@ import {
   SessionListResult,
 } from '../insight/types/chat-response.types';
 
-// FIX (TS4053): Import the shared response types from their own file rather
-// than from chat.service. When a public method's return type is declared
-// inline inside a service, the compiler cannot "name" that type from the
-// controller's compilation context and emits TS4053. Importing from the
-// dedicated types file gives the compiler a stable, nameable declaration.
-
 interface AuthRequest {
   user: {
     sub?: number;

@@ -56,11 +56,9 @@ export class SiteMember {
   @Column()
   email: string;
 
-  // ✅ FIXED: Make invitationToken nullable and optional
   @Column({ type: 'varchar', nullable: true, unique: false })
   invitationToken: string | null;
 
-  // ✅ FIXED: Make invitationTokenExpiry nullable and optional
   @Column({ type: 'timestamp', nullable: true })
   invitationTokenExpiry: Date | null;
 

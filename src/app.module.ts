@@ -22,13 +22,10 @@ import { CacheModule } from './cache/cache.module';
 import { InsightModule } from './insight/insight.module';
 import { SeedModule } from './seed/seed.module';
 import { BackupModule } from './backup/backup.module';
-
-// NEW: Chat Module
 import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
-    // Global configuration
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
@@ -43,27 +40,23 @@ import { ChatModule } from './chat/chat.module';
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_DATABASE || 'asset_management',
       autoLoadEntities: true,
-      synchronize: true, // Only for development - set to false in production
+      synchronize: process.env.NODE_ENV === 'development',
     }),
 
-    // Schedule/Cron (for agent jobs)
     ScheduleModule.forRoot(),
 
-    // Rate limiting (optional but recommended)
     ThrottlerModule.forRoot([
       {
-        ttl: 60000, // 1 minute
-        limit: 100, // 100 requests per minute
+        ttl: 60000,
+        limit: 100,
       },
     ]),
 
-    // Static files
     ServeStaticModule.forRoot({
       rootPath: join(__dirname, '..', 'uploads'),
       serveRoot: '/uploads',
     }),
 
-    // Existing modules
     AuthModule,
     EmailModule,
     UploadModule,
@@ -74,11 +67,9 @@ import { ChatModule } from './chat/chat.module';
     DepartmentModule,
     PeopleModule,
     CacheModule,
-    InsightModule, // This now includes agent services
+    InsightModule,
     SeedModule,
     BackupModule,
-
-    // NEW: Chat Module (AI conversational interface)
     ChatModule,
   ],
   controllers: [AppController],

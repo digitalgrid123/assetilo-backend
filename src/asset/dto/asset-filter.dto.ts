@@ -1,15 +1,25 @@
-import { IsString, IsOptional, IsNumber, IsBoolean } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsNumber,
+  IsBoolean,
+  Min,
+  Max,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class AssetFilterDto {
   @IsOptional()
   @IsNumber()
   @Type(() => Number)
+  @Min(1, { message: 'page must be at least 1' })
   page?: number = 1;
 
   @IsOptional()
   @IsNumber()
   @Type(() => Number)
+  @Min(1, { message: 'limit must be at least 1' })
+  @Max(100, { message: 'limit cannot exceed 100' })
   limit?: number = 10;
 
   @IsOptional()

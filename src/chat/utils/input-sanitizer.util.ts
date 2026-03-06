@@ -46,6 +46,9 @@ export class InputSanitizer {
       /assistant\s*:/i,
       /<script>/i,
       /javascript:/i,
+      /(<script[^>]*>.*?<\/script>)/gi,
+      /(javascript:)/gi,
+      /(on\w+\s*=)/gi,
     ];
 
     return suspiciousPatterns.some((pattern) => pattern.test(input));

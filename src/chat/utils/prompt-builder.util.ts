@@ -4,7 +4,7 @@ import { QuestionType } from './question-classifier.util';
 // Import AssetPromptData type from SYSTEM_PROMPTS definition file
 type AssetPromptData = {
   name: string;
-  siteName?: string; // ← ADDED: For global chat context
+  siteName?: string;
   healthScore?: number;
   assetState?: { name: string };
   complianceStatus?: { name: string };
@@ -18,11 +18,11 @@ export class PromptBuilder {
     questionType: QuestionType,
     context: {
       siteName: string;
-      isGlobal?: boolean; // ← ADDED: Flag for global vs site-specific
+      isGlobal?: boolean;
       asset?: AssetPromptData;
       assets?: AssetPromptData[];
       assetQuery?: string;
-      assetSiteName?: string; // ← ADDED: Actual site name of found asset
+      assetSiteName?: string;
       lastInsight?: string;
       aggregateContext?: string;
     },
@@ -32,15 +32,15 @@ export class PromptBuilder {
         if (context.asset) {
           return SYSTEM_PROMPTS.DATABASE_MODE({
             siteName: context.siteName,
-            isGlobal: context.isGlobal ?? false, // ← ADDED
-            assetSiteName: context.assetSiteName, // ← ADDED
+            isGlobal: context.isGlobal ?? false,
+            assetSiteName: context.assetSiteName,
             asset: this.formatAssetData(context.asset),
             lastInsight: context.lastInsight,
           });
         } else {
           return SYSTEM_PROMPTS.NOT_FOUND_MODE({
             siteName: context.siteName,
-            isGlobal: context.isGlobal ?? false, // ← ADDED
+            isGlobal: context.isGlobal ?? false,
             assetQuery: context.assetQuery || 'this asset',
           });
         }
@@ -52,7 +52,7 @@ export class PromptBuilder {
       case QuestionType.COMPARISON:
         return SYSTEM_PROMPTS.AGGREGATE_MODE({
           siteName: context.siteName,
-          isGlobal: context.isGlobal ?? false, // ← ADDED
+          isGlobal: context.isGlobal ?? false,
           assets: (context.assets || []).map((asset) =>
             this.formatAssetData(asset),
           ),
@@ -73,7 +73,7 @@ export class PromptBuilder {
   ): AssetPromptData {
     return {
       name: typeof asset.name === 'string' ? asset.name : 'Unknown',
-      siteName: typeof asset.siteName === 'string' ? asset.siteName : undefined, // ← ADDED
+      siteName: typeof asset.siteName === 'string' ? asset.siteName : undefined,
       healthScore:
         typeof asset.healthScore === 'number' ? asset.healthScore : undefined,
       assetState:

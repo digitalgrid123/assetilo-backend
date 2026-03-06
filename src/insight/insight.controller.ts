@@ -29,6 +29,7 @@ import { HealthAgentService } from './agents/health-agent.service';
 import { FinanceAgentService } from './agents/finance-agent.service';
 import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { CacheService } from '../cache/cache.service';
+import { PermissionService } from '../shared/services/permission.service';
 
 interface JwtRequest extends ExpressRequest {
   user: { id: number };
@@ -45,6 +46,7 @@ export class InsightController {
     private readonly healthAgentService: HealthAgentService,
     private readonly financeAgentService: FinanceAgentService,
     private readonly utilizationAgentService: UtilizationAgentService,
+    private readonly permissionService: PermissionService,
   ) {}
 
   // ─── Dashboard endpoints ──────────────────────────────────────────────────────
@@ -272,7 +274,7 @@ export class InsightController {
 
     // Access check
     if (dto.siteId) {
-      await this.insightService.checkUserRole(req.user.id, dto.siteId);
+      await this.permissionService.checkUserRole(req.user.id, dto.siteId);
     } else {
       await this.insightService.checkUserOrganizationAccess(
         req.user.id,
@@ -387,7 +389,7 @@ export class InsightController {
 
     // Check access based on scope
     if (alert.siteId) {
-      await this.insightService.checkUserRole(req.user.id, alert.siteId);
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
     } else if (alert.organizationId) {
       await this.insightService.checkUserOrganizationAccess(
         req.user.id,
@@ -427,7 +429,7 @@ export class InsightController {
     if (!alert) throw new BadRequestException('Alert not found');
 
     if (alert.siteId) {
-      await this.insightService.checkUserRole(req.user.id, alert.siteId);
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
     } else if (alert.organizationId) {
       await this.insightService.checkUserOrganizationAccess(
         req.user.id,
@@ -462,7 +464,7 @@ export class InsightController {
     @Param('agentType') agentType: string,
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
-    await this.insightService.checkUserRole(req.user.id, siteId);
+    await this.permissionService.checkUserRole(req.user.id, siteId);
 
     const alerts = await this.dispatchSiteAgent(agentType, siteId);
 
@@ -510,7 +512,7 @@ export class InsightController {
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
-    await this.insightService.checkUserRole(req.user.id, siteId);
+    await this.permissionService.checkUserRole(req.user.id, siteId);
     return this.buildSiteAgentStatus(siteId);
   }
 
@@ -526,16 +528,13 @@ export class InsightController {
     return this.buildOrgAgentStatus(organizationId);
   }
 
-  // ─── Keep old route for backwards compatibility ───────────────────────────────
-
-  /** @deprecated Use /agents/run/:agentType/site/:siteId instead */
   @Post('agents/run/:agentType/:siteId')
   async runAgent(
     @Request() req: JwtRequest,
     @Param('agentType') agentType: string,
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
-    await this.insightService.checkUserRole(req.user.id, siteId);
+    await this.permissionService.checkUserRole(req.user.id, siteId);
     const alerts = await this.dispatchSiteAgent(agentType, siteId);
 
     return {
@@ -553,7 +552,7 @@ export class InsightController {
     @Request() req: JwtRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
-    await this.insightService.checkUserRole(req.user.id, siteId);
+    await this.permissionService.checkUserRole(req.user.id, siteId);
     return this.buildSiteAgentStatus(siteId);
   }
 

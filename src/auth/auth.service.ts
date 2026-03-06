@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   BadRequestException,
   ConflictException,
@@ -19,6 +20,7 @@ import {
 } from '../organization/entities/site-member.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import { CacheService } from '../cache/cache.service';
+import { CACHE_TTL } from '../shared/constants/app.constant';
 
 interface JwtPayload {
   sub: number;
@@ -48,6 +50,7 @@ const CACHE_KEYS = {
 @Injectable()
 export class AuthService {
   private googleClient: OAuth2Client;
+  private readonly logger = new Logger(AuthService.name);
 
   constructor(
     @InjectRepository(User)
@@ -68,7 +71,6 @@ export class AuthService {
     );
   }
 
-  // ✅ FIXED: Centralized cookie options helper
   private getCookieOptions(): CookieOptions {
     const isProduction = process.env.NODE_ENV === 'production';
 
@@ -93,14 +95,7 @@ export class AuthService {
     onboardingCompleted?: boolean,
     isWelcomeCompleted?: boolean,
   ) {
-    // ✅ FIXED: Use consistent cookie options
     const cookieOptions = this.getCookieOptions();
-
-    console.log('[COOKIE] Setting auth cookies', {
-      environment: process.env.NODE_ENV,
-      cookieOptions,
-      timestamp: new Date().toISOString(),
-    });
 
     res.cookie('accessToken', accessToken, {
       ...cookieOptions,
@@ -128,13 +123,7 @@ export class AuthService {
   }
 
   private clearAuthCookie(res: Response) {
-    // ✅ FIXED: Use consistent cookie options for clearing
     const cookieOptions = this.getCookieOptions();
-
-    console.log('[COOKIE] Clearing auth cookies', {
-      environment: process.env.NODE_ENV,
-      cookieOptions,
-    });
 
     res.clearCookie('accessToken', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
@@ -184,7 +173,7 @@ export class AuthService {
 
     const result = count > 0;
 
-    await this.cacheService.set(cacheKey, result, 300);
+    await this.cacheService.set(cacheKey, result, CACHE_TTL.SHORT);
 
     return result;
   }
@@ -253,7 +242,7 @@ export class AuthService {
     }
 
     if (user) {
-      await this.cacheService.set(cacheKey, user, 900);
+      await this.cacheService.set(cacheKey, user, CACHE_TTL.MEDIUM);
     }
 
     return user;
@@ -272,7 +261,13 @@ export class AuthService {
       promises.push(this.cacheService.del(CACHE_KEYS.USER_EMAIL(email)));
     }
 
-    await Promise.all(promises);
+    const results = await Promise.allSettled(promises);
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    if (failed > 0) {
+      this.logger.warn(
+        `⚠️ ${failed} cache deletion(s) failed during user invalidation`,
+      );
+    }
   }
 
   generateVerificationCode(): string {
@@ -648,13 +643,7 @@ export class AuthService {
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
-      // ✅ FIXED: Use consistent cookie options
       const cookieOptions = this.getCookieOptions();
-
-      console.log('[COOKIE] Setting welcome complete cookie', {
-        environment: process.env.NODE_ENV,
-        cookieOptions,
-      });
 
       res.cookie('_welcome_complete', 'true', {
         ...cookieOptions,
@@ -695,13 +684,7 @@ export class AuthService {
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
-      // ✅ FIXED: Use consistent cookie options
       const cookieOptions = this.getCookieOptions();
-
-      console.log('[COOKIE] Setting onboarding complete cookie', {
-        environment: process.env.NODE_ENV,
-        cookieOptions,
-      });
 
       res.cookie('_onboarding_complete', 'true', {
         ...cookieOptions,

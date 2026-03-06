@@ -30,7 +30,7 @@ import { CacheModule } from '../cache/cache.module';
     }),
     EmailModule,
     OrganizationModule,
-    CacheModule, // ✅ Import CacheModule
+    CacheModule,
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

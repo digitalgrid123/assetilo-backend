@@ -1,7 +1,6 @@
 import {
   Injectable,
   NotFoundException,
-  ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -9,11 +8,7 @@ import { Repository, In } from 'typeorm';
 import { createHash } from 'crypto';
 import { Department } from '../global-attributes/entities/department.entity';
 import { Site } from '../organization/entities/site.entity';
-import {
-  SiteMember,
-  SiteMemberRole,
-  InvitationStatus,
-} from '../organization/entities/site-member.entity';
+import { SiteMember } from '../organization/entities/site-member.entity';
 import { Asset } from '../asset/entities/asset.entity';
 import { AssetIssue, IssueStatus } from '../asset/entities/asset-issue.entity';
 import {
@@ -21,6 +16,7 @@ import {
   AuditActionType,
 } from '../asset/entities/asset-audit-log.entity';
 import { CacheService } from '../cache/cache.service';
+import { PAGINATION } from '../shared/constants/app.constant';
 import {
   DepartmentAssetIssuesResponse,
   DepartmentAssetsResponse,
@@ -30,8 +26,8 @@ import {
   DepartmentSummary,
   DepartmentSummaryListResponse,
 } from './types/department-response.types';
+import { PermissionService } from '../shared/services/permission.service';
 
-// ✅ Cache key constants
 const DEPT_CACHE_KEYS = {
   DEPT_SUMMARY: (
     siteId: number,
@@ -97,9 +93,9 @@ export class DepartmentService {
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
     private cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
-  // ✅ OPTIMIZED: Invalidate department caches
   private async invalidateDepartmentCaches(
     departmentId: number,
     siteId: number,
@@ -115,40 +111,8 @@ export class DepartmentService {
     await Promise.all(promises);
   }
 
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
-  }
-
   private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     return true;
   }
 
@@ -158,19 +122,23 @@ export class DepartmentService {
   async getDepartmentsSummary(
     userId: number,
     siteId: number,
-    page: number = 1,
-    limit: number = 10,
+    page: number = PAGINATION.DEFAULT_PAGE,
+    limit: number = PAGINATION.DEFAULT_LIMIT,
     search?: string,
   ): Promise<DepartmentSummaryListResponse> {
     await this.canRead(userId, siteId);
 
-    if (page < 1) {
-      throw new BadRequestException('Page must be greater than 0');
+    if (page < PAGINATION.MIN_PAGE) {
+      throw new BadRequestException(
+        `Page must be greater than ${PAGINATION.MIN_PAGE - 1}`,
+      );
     }
 
-    const validLimit = Math.min(limit || 10, 100);
+    const validLimit = Math.min(
+      limit || PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
 
-    // ✅ OPTIMIZED: Generate cache key with search hash
     const searchHash = search
       ? createHash('md5').update(search).digest('hex')
       : 'none';
@@ -196,7 +164,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [departments, total] = await query
       .orderBy('department.createdAt', 'DESC')
       .skip(skip)
@@ -223,7 +190,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 10 minutes
     await this.cacheService.set(cacheKey, response, 600);
 
     return response;
@@ -239,7 +205,6 @@ export class DepartmentService {
   ): Promise<DepartmentDetailResponse> {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = DEPT_CACHE_KEYS.DEPT_DETAILS(departmentId, siteId);
     const cached =
       await this.cacheService.get<DepartmentDetailResponse>(cacheKey);
@@ -368,7 +333,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 10 minutes
     await this.cacheService.set(cacheKey, response, 600);
 
     return response;
@@ -381,8 +345,8 @@ export class DepartmentService {
     userId: number,
     siteId: number,
     departmentId: number,
-    page: number = 1,
-    limit: number = 10,
+    page: number = PAGINATION.DEFAULT_PAGE,
+    limit: number = PAGINATION.DEFAULT_LIMIT,
     search?: string,
   ): Promise<DepartmentAssetsResponse> {
     await this.canRead(userId, siteId);
@@ -395,13 +359,17 @@ export class DepartmentService {
       throw new NotFoundException('Department not found');
     }
 
-    if (page < 1) {
-      throw new BadRequestException('Page must be greater than 0');
+    if (page < PAGINATION.MIN_PAGE) {
+      throw new BadRequestException(
+        `Page must be greater than ${PAGINATION.MIN_PAGE - 1}`,
+      );
     }
 
-    const validLimit = Math.min(limit || 10, 100);
+    const validLimit = Math.min(
+      limit || PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
 
-    // ✅ OPTIMIZED: Generate cache key with search hash
     const searchHash = search
       ? createHash('md5').update(search).digest('hex')
       : 'none';
@@ -436,7 +404,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [assets, total] = await query
       .orderBy('asset.createdAt', 'DESC')
       .skip(skip)
@@ -468,7 +435,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -476,7 +442,6 @@ export class DepartmentService {
 
   /**
    * Helper: Enrich department with summary data
-   * ✅ FIXED: Now correctly counts assets by status type (not just tracking unique statuses)
    */
   private async enrichDepartmentWithSummary(
     department: Department,
@@ -698,7 +663,6 @@ export class DepartmentService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = createHash('md5')
       .update([search || '', actionType || ''].join(':'))
       .digest('hex');
@@ -732,7 +696,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -774,7 +737,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -824,7 +786,6 @@ export class DepartmentService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = createHash('md5')
       .update([search || '', status || ''].join(':'))
       .digest('hex');
@@ -860,7 +821,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)
@@ -924,7 +884,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -934,8 +893,8 @@ export class DepartmentService {
     userId: number,
     siteId: number,
     departmentId: number,
-    page: number = 1,
-    limit: number = 10,
+    page: number = PAGINATION.DEFAULT_PAGE,
+    limit: number = PAGINATION.DEFAULT_LIMIT,
     search?: string,
     actionType?: AuditActionType,
   ): Promise<DepartmentAuditLogsResponse> {
@@ -950,11 +909,16 @@ export class DepartmentService {
       throw new NotFoundException('Department not found');
     }
 
-    if (page < 1) {
-      throw new BadRequestException('Page must be greater than 0');
+    if (page < PAGINATION.MIN_PAGE) {
+      throw new BadRequestException(
+        `Page must be greater than ${PAGINATION.MIN_PAGE - 1}`,
+      );
     }
 
-    const validLimit = Math.min(limit || 10, 100);
+    const validLimit = Math.min(
+      limit || PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
 
     // Get all asset IDs in this department
     const assets = await this.assetRepository.find({
@@ -985,7 +949,6 @@ export class DepartmentService {
       };
     }
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = createHash('md5')
       .update([search || '', actionType || ''].join(':'))
       .digest('hex');
@@ -1020,7 +983,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1062,7 +1024,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1075,8 +1036,8 @@ export class DepartmentService {
     userId: number,
     siteId: number,
     departmentId: number,
-    page: number = 1,
-    limit: number = 10,
+    page: number = PAGINATION.DEFAULT_PAGE,
+    limit: number = PAGINATION.DEFAULT_LIMIT,
     search?: string,
     status?: IssueStatus,
   ): Promise<DepartmentIssuesResponse> {
@@ -1091,11 +1052,16 @@ export class DepartmentService {
       throw new NotFoundException('Department not found');
     }
 
-    if (page < 1) {
-      throw new BadRequestException('Page must be greater than 0');
+    if (page < PAGINATION.MIN_PAGE) {
+      throw new BadRequestException(
+        `Page must be greater than ${PAGINATION.MIN_PAGE - 1}`,
+      );
     }
 
-    const validLimit = Math.min(limit || 10, 100);
+    const validLimit = Math.min(
+      limit || PAGINATION.DEFAULT_LIMIT,
+      PAGINATION.MAX_LIMIT,
+    );
 
     // Get all asset IDs in this department
     const assets = await this.assetRepository.find({
@@ -1126,7 +1092,6 @@ export class DepartmentService {
       };
     }
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = createHash('md5')
       .update([search || '', status || ''].join(':'))
       .digest('hex');
@@ -1163,7 +1128,6 @@ export class DepartmentService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [issues, total] = await query
       .orderBy('issue.createdAt', 'DESC')
       .skip(skip)
@@ -1222,7 +1186,6 @@ export class DepartmentService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;

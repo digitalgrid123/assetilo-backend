@@ -10,6 +10,7 @@ import { Site } from '../organization/entities/site.entity';
 import { SiteMember } from '../organization/entities/site-member.entity';
 import { CacheModule } from '../cache/cache.module';
 import { User } from '../auth/entities/user.entity';
+import { OpenAIService } from '../shared/services/openai.service';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { User } from '../auth/entities/user.entity';
     ]),
     CacheModule,
   ],
-  providers: [ChatService],
+  providers: [ChatService, OpenAIService],
   controllers: [ChatController],
   exports: [ChatService],
 })

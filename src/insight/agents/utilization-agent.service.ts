@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
-import OpenAI from 'openai';
 import { Asset } from '../../asset/entities/asset.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
@@ -25,13 +24,8 @@ import {
   AgentAnalysisResult,
 } from '../types/agent.types';
 
-// FIX: Rename the entity import to `AssetLocation` to prevent a name collision
-// with the built-in DOM `Location` global. When TypeScript sees a bare `Location`
-// it resolves to the DOM type (which is `any` in this context), causing:
-//   - @typescript-eslint/no-unsafe-return
-//   - @typescript-eslint/no-redundant-type-constituents
-// Using an alias makes the entity type unambiguous and fully typed.
 import { Location as AssetLocation } from '../../global-attributes/entities/location.entity';
+import { OpenAIService } from '../../shared/services/openai.service';
 
 interface UtilizationAnalysisData {
   type:
@@ -63,7 +57,6 @@ type UtilMetricsPayload = Record<
 @Injectable()
 export class UtilizationAgentService {
   private readonly logger = new Logger(UtilizationAgentService.name);
-  private readonly openai: OpenAI;
 
   constructor(
     @InjectRepository(Asset) private assetRepository: Repository<Asset>,
@@ -74,10 +67,8 @@ export class UtilizationAgentService {
     private alertRepository: Repository<AgentAlert>,
     private cacheService: CacheService,
     private configService: ConfigService,
+    private openaiService: OpenAIService,
   ) {
-    this.openai = new OpenAI({
-      apiKey: this.configService.get<string>('OPENAI_API_KEY'),
-    });
     this.logger.log('Utilization Agent initialized');
   }
 
@@ -173,7 +164,6 @@ export class UtilizationAgentService {
             count: longInactive.length,
             assets: longInactive.slice(0, 5).map((a) => ({
               name: a.name,
-              // FIX: extractLocationName now takes `AssetLocation` — fully typed
               location: this.extractLocationName(a.location),
               daysSinceUpdate: this.getDaysSinceUpdate(a),
             })),
@@ -467,7 +457,8 @@ export class UtilizationAgentService {
         threshold: DEFAULT_THRESHOLDS.utilization,
       });
 
-      const completion = await this.openai.chat.completions.create({
+      const openai = this.openaiService.getClient();
+      const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
         max_tokens: 300,
         temperature: 0.3,
@@ -479,6 +470,10 @@ export class UtilizationAgentService {
           },
         ],
       });
+
+      if (completion.usage?.total_tokens) {
+        this.openaiService.trackTokenUsage(completion.usage.total_tokens);
+      }
 
       const aiResponse = completion.choices[0]?.message?.content ?? '';
 

@@ -22,6 +22,7 @@ import { UpdateMemberStatusDto } from '../dto/update-member-status.dto';
 import { EmailService } from '../../email/email.service';
 import { DefaultAttributesSeeder } from '../../global-attributes/services/default-attributes.seeder';
 import { randomBytes } from 'crypto';
+import { PermissionService } from '../../shared/services/permission.service';
 
 export interface InvitationInfo {
   id: number;
@@ -79,6 +80,7 @@ export class SiteService {
     private userRepository: Repository<User>,
     private emailService: EmailService,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
+    private permissionService: PermissionService,
   ) {}
 
   private generateInvitationToken(): string {
@@ -642,20 +644,7 @@ export class SiteService {
     memberId: number,
     updateRoleDto: UpdateMemberRoleDto,
   ) {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    const canManage = await this.canManageSite(userId, siteId);
-    if (!canManage) {
-      throw new ForbiddenException(
-        'Only site/organization admin can update roles',
-      );
-    }
+    await this.permissionService.isAdminOrAbove(userId, siteId);
 
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId, siteId },
@@ -672,6 +661,13 @@ export class SiteService {
     member.role = updateRoleDto.role;
     await this.siteMemberRepository.save(member);
 
+    if (member.userId) {
+      await this.permissionService.invalidateUserRoleCache(
+        member.userId,
+        siteId,
+      );
+    }
+
     return {
       message: 'Member role updated successfully',
       member,
@@ -684,20 +680,7 @@ export class SiteService {
     memberId: number,
     updateStatusDto: UpdateMemberStatusDto,
   ) {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    const canManage = await this.canManageSite(userId, siteId);
-    if (!canManage) {
-      throw new ForbiddenException(
-        'Only site/organization admin can update status',
-      );
-    }
+    await this.permissionService.isAdminOrAbove(userId, siteId);
 
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId, siteId },
@@ -716,6 +699,13 @@ export class SiteService {
     }
 
     await this.siteMemberRepository.save(member);
+
+    if (member.userId) {
+      await this.permissionService.invalidateUserRoleCache(
+        member.userId,
+        siteId,
+      );
+    }
 
     return {
       message: 'Member status updated successfully',
