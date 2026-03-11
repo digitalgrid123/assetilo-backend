@@ -1,22 +1,88 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import { CACHE_TTL } from './shared/constants/app.constant';
+import compression from 'compression';
+import helmet from 'helmet';
 import type { Server } from 'http';
+import { DataSource } from 'typeorm';
+import { AllExceptionsFilter } from './shared/filters/http-exception.filter';
+
+const logger = new Logger('Bootstrap');
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+  });
+
+  try {
+    const dataSource = app.get(DataSource);
+    await dataSource.query('SELECT 1');
+    logger.log('✅ Database connection verified successfully');
+  } catch (error) {
+    logger.error(
+      `❌ CRITICAL: Database connection failed. Cannot start application. Error: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    process.exit(1);
+  }
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:', 'https:'],
+        },
+      },
+      hsts: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+        preload: true,
+      },
+    }),
+  );
+
+  app.use(
+    compression({
+      filter: (req, res) => {
+        if (req.headers['x-no-compression']) return false;
+        return compression.filter(req, res);
+      },
+      level: 6,
+    }),
+  );
+
+  app.use(cookieParser());
+  app.use(json({ limit: '10mb', strict: true }));
+  app.use(urlencoded({ extended: true, limit: '10mb', parameterLimit: 1000 }));
+
+  const allowedOrigins = new Set<string>([
+    'https://assetilo.com',
+    'https://www.assetilo.com',
+    'https://api.assetilo.com',
+    ...(process.env.NODE_ENV === 'development'
+      ? ['http://localhost:3000']
+      : []),
+  ]);
 
   app.enableCors({
-    origin: [
-      'https://assetilo.com',
-      'https://www.assetilo.com',
-      'https://api.assetilo.com',
-      process.env.NODE_ENV === 'development'
-        ? 'http://localhost:3000'
-        : undefined,
-    ].filter(Boolean),
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+      } else {
+        logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
+        callback(null, false);
+      }
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
@@ -31,59 +97,73 @@ async function bootstrap(): Promise<void> {
     maxAge: CACHE_TTL.LONG,
   });
 
-  app.use(cookieParser());
-
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
+      transformOptions: { enableImplicitConversion: false },
+      disableErrorMessages: process.env.NODE_ENV === 'production',
     }),
   );
+
+  app.useGlobalFilters(new AllExceptionsFilter());
 
   app.setGlobalPrefix('api');
 
   const port = parseInt(process.env.PORT || '3000', 10);
   const server = (await app.listen(port)) as Server;
-  console.log(`Application is running on: http://localhost:${port}`);
+
+  server.setTimeout(120000);
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
+  logger.log(`✅ Application is running on: http://localhost:${port}`);
+  logger.log(`📝 Environment: ${process.env.NODE_ENV || 'development'}`);
+  logger.log(`🔒 Security: Helmet enabled, Compression enabled`);
 
   const gracefulShutdown = async (signal: string): Promise<void> => {
-    console.log(`\n${signal} received - shutting down gracefully...`);
+    logger.log(`${signal} received — initiating graceful shutdown...`);
+
+    const shutdownTimeout = setTimeout(() => {
+      logger.error('❌ Forced shutdown after 15s timeout');
+      process.exit(1);
+    }, 15000);
+
     try {
       await new Promise<void>((resolve) => {
         server.close(() => {
+          logger.log('✅ HTTP server closed');
+          clearTimeout(shutdownTimeout);
           resolve();
         });
       });
 
-      // Close all module-level cleanup (OnModuleDestroy hooks)
       await app.close();
-      console.log('✅ Application shut down gracefully');
-      process.exit(0);
+      logger.log('✅ Application shut down gracefully');
+      setTimeout(() => process.exit(0), 100);
     } catch (error) {
-      console.error('❌ Error during graceful shutdown:', error);
-      process.exit(1);
-    } finally {
-      // Force shutdown after 15 seconds
-      setTimeout(() => {
-        console.error('❌ Forced shutdown after 15s timeout');
-        process.exit(1);
-      }, 15000);
+      logger.error('❌ Error during graceful shutdown:', error);
+      clearTimeout(shutdownTimeout);
+      setTimeout(() => process.exit(1), 100);
     }
   };
 
-  process.on('SIGTERM', () => {
-    gracefulShutdown('SIGTERM').catch((err) => {
-      console.error('Error in SIGTERM handler:', err);
-    });
+  process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
+
+  process.on('uncaughtException', (error) => {
+    logger.error('❌ Uncaught Exception:', error);
+    void gracefulShutdown('UNCAUGHT_EXCEPTION');
   });
-  process.on('SIGINT', () => {
-    gracefulShutdown('SIGINT').catch((err) => {
-      console.error('Error in SIGINT handler:', err);
-    });
+
+  process.on('unhandledRejection', (reason) => {
+    logger.error('❌ Unhandled Promise Rejection:', reason);
+    void gracefulShutdown('UNHANDLED_REJECTION');
   });
 }
+
 bootstrap().catch((err) => {
-  console.error('Failed to bootstrap application:', err);
-  process.exit(1);
+  logger.error('❌ Failed to bootstrap application:', err);
+  setTimeout(() => process.exit(1), 100);
 });

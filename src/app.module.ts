@@ -1,12 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
 import { join } from 'path';
 
-// Existing modules
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
@@ -23,15 +23,63 @@ import { InsightModule } from './insight/insight.module';
 import { SeedModule } from './seed/seed.module';
 import { BackupModule } from './backup/backup.module';
 import { ChatModule } from './chat/chat.module';
+import { HealthModule } from './health/health.module';
+import configuration from './config/configuration';
+import { validationSchema } from './config/validation';
+import { LoggerMiddleware } from './shared/middleware/logger.middleware';
+import { WinstonModule } from 'nest-winston';
+import * as winston from 'winston';
+import 'winston-daily-rotate-file';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
+      cache: true,
+      load: [configuration],
+      validationSchema,
     }),
 
-    // Database
+    WinstonModule.forRoot({
+      transports: [
+        new winston.transports.Console({
+          format: winston.format.combine(
+            winston.format.timestamp(),
+            winston.format.colorize(),
+            winston.format.printf(
+              ({ timestamp, level, message, context, trace }) => {
+                return `${timestamp as string} [${context as string}] ${level}: ${message as string}${trace ? `\n${trace as string}` : ''}`;
+              },
+            ),
+          ),
+        }),
+        new winston.transports.DailyRotateFile({
+          dirname: 'logs',
+          filename: 'application-%DATE%.log',
+          datePattern: 'YYYY-MM-DD',
+          maxSize: '20m',
+          maxFiles: '14d',
+          format: winston.format.combine(
+            winston.format.timestamp(),
+            winston.format.json(),
+          ),
+        }),
+        new winston.transports.DailyRotateFile({
+          dirname: 'logs',
+          filename: 'error-%DATE%.log',
+          datePattern: 'YYYY-MM-DD',
+          level: 'error',
+          maxSize: '20m',
+          maxFiles: '30d',
+          format: winston.format.combine(
+            winston.format.timestamp(),
+            winston.format.json(),
+          ),
+        }),
+      ],
+    }),
+
     TypeOrmModule.forRoot({
       type: 'mysql',
       host: process.env.DB_HOST || 'localhost',
@@ -41,6 +89,13 @@ import { ChatModule } from './chat/chat.module';
       database: process.env.DB_DATABASE || 'asset_management',
       autoLoadEntities: true,
       synchronize: process.env.NODE_ENV === 'development',
+      logging:
+        process.env.NODE_ENV === 'development' ? ['error', 'warn'] : false,
+      poolSize: parseInt(process.env.DB_POOL_SIZE || '10', 10),
+      connectTimeout: 60000,
+      extra: {
+        connectionLimit: parseInt(process.env.DB_POOL_SIZE || '10', 10),
+      },
     }),
 
     ScheduleModule.forRoot(),
@@ -55,6 +110,11 @@ import { ChatModule } from './chat/chat.module';
     ServeStaticModule.forRoot({
       rootPath: join(__dirname, '..', 'uploads'),
       serveRoot: '/uploads',
+      serveStaticOptions: {
+        maxAge: '1d',
+        etag: true,
+        lastModified: true,
+      },
     }),
 
     AuthModule,
@@ -71,8 +131,19 @@ import { ChatModule } from './chat/chat.module';
     SeedModule,
     BackupModule,
     ChatModule,
+    HealthModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(LoggerMiddleware).forRoutes('*');
+  }
+}
