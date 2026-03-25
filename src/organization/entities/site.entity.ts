@@ -25,22 +25,21 @@ export class Site {
   @Column()
   systemCode: string;
 
-  @Column()
-  country: string;
+  @Column({ nullable: true })
+  country?: string;
 
-  @Column()
-  state: string;
+  @Column({ nullable: true })
+  state?: string;
 
-  @Column()
-  city: string;
+  @Column({ nullable: true })
+  city?: string;
 
-  @Column()
-  street: string;
+  @Column({ nullable: true })
+  street?: string;
 
-  @Column()
-  postalCode: string;
+  @Column({ nullable: true })
+  postalCode?: string;
 
-  // Foreign key to Organization
   @Column()
   organizationId: number;
 
@@ -50,7 +49,6 @@ export class Site {
   @JoinColumn({ name: 'organizationId' })
   organization: Organization;
 
-  // One site has many members
   @OneToMany(() => SiteMember, (member) => member.site, { cascade: true })
   members: SiteMember[];
 

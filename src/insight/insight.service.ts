@@ -11,7 +11,6 @@ import { Site } from '../organization/entities/site.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import {
   SiteMember,
-  SiteMemberRole,
   InvitationStatus,
 } from '../organization/entities/site-member.entity';
 import { Category } from '../global-attributes/entities/category.entity';
@@ -29,6 +28,7 @@ import {
   SiteUtilization,
   TrendDataPoint,
 } from './types/insight-response.types';
+import { PermissionService } from '../shared/services/permission.service';
 
 const INSIGHT_CACHE_KEYS = {
   SITE_DASHBOARD: (siteId: number) => `insight:dashboard:site:${siteId}`,
@@ -58,6 +58,7 @@ const INSIGHT_CACHE_KEYS = {
     `insight:trend:global:compliance:${organizationId}:${days || 30}`,
   GLOBAL_ASSET_UTILIZATION_TREND: (organizationId: number, days?: number) =>
     `insight:trend:global:asset-utilization:${organizationId}:${days || 30}`,
+  HEALTH_STATUSES: 'insight:health-statuses',
 };
 
 @Injectable()
@@ -82,52 +83,34 @@ export class InsightService {
     @InjectRepository(ComplianceStatus)
     private complianceStatusRepository: Repository<ComplianceStatus>,
     private cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
-  // ─── Helper: parse date range to days ────────────────────────────────────────
+  public async checkUserOrganizationAccess(
+    userId: number,
+    organizationId: number,
+  ): Promise<void> {
+    const canAccess = await this.canAccessOrganization(userId, organizationId);
+    if (!canAccess) {
+      throw new ForbiddenException(
+        'You do not have access to this organization',
+      );
+    }
+  }
 
   private parseDateRange(startDate?: string, endDate?: string): number {
+    const DEFAULT_DAYS = 30;
+    const MAX_DAYS = 90;
+
     if (startDate && endDate) {
       const start = new Date(startDate);
       const end = new Date(endDate);
       const diffMs = end.getTime() - start.getTime();
-      return Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-    }
-    return 30;
-  }
-
-  // ─── Auth helpers ─────────────────────────────────────────────────────────────
-
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
+      const rawDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+      return Math.min(rawDays, MAX_DAYS);
     }
 
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
+    return DEFAULT_DAYS;
   }
 
   private async canAccessOrganization(
@@ -158,8 +141,6 @@ export class InsightService {
     return !!member;
   }
 
-  // ─── Metrics ──────────────────────────────────────────────────────────────────
-
   private async calculateHealthMetrics(
     assetIds: number[],
     siteIds?: number[],
@@ -177,7 +158,57 @@ export class InsightService {
       };
     }
 
-    const healthStatuses = await this.healthStatusRepository.find();
+    const cachedHealthStatuses = await this.cacheService.get<HealthStatus[]>(
+      INSIGHT_CACHE_KEYS.HEALTH_STATUSES,
+    );
+    const healthStatuses: HealthStatus[] =
+      cachedHealthStatuses ?? (await this.healthStatusRepository.find());
+    if (!cachedHealthStatuses) {
+      await this.cacheService.set(
+        INSIGHT_CACHE_KEYS.HEALTH_STATUSES,
+        healthStatuses,
+        3600,
+      );
+    }
+
+    const [assetStates, complianceStatuses] = await Promise.all([
+      siteIds && siteIds.length > 0
+        ? this.assetStateRepository.find({
+            where: { siteId: In(siteIds), isActive: true },
+          })
+        : assetIds.length > 0
+          ? this.assetRepository
+              .findOne({
+                where: { id: assetIds[0] },
+                select: ['siteId'],
+              })
+              .then((firstAsset) =>
+                firstAsset?.siteId
+                  ? this.assetStateRepository.find({
+                      where: { siteId: firstAsset.siteId, isActive: true },
+                    })
+                  : [],
+              )
+          : Promise.resolve([]),
+      siteIds && siteIds.length > 0
+        ? this.complianceStatusRepository.find({
+            where: { siteId: In(siteIds), isActive: true },
+          })
+        : assetIds.length > 0
+          ? this.assetRepository
+              .findOne({
+                where: { id: assetIds[0] },
+                select: ['siteId'],
+              })
+              .then((firstAsset) =>
+                firstAsset?.siteId
+                  ? this.complianceStatusRepository.find({
+                      where: { siteId: firstAsset.siteId, isActive: true },
+                    })
+                  : [],
+              )
+          : Promise.resolve([]),
+    ]);
 
     const goodHealthIds = healthStatuses
       .filter((h) =>
@@ -195,28 +226,6 @@ export class InsightService {
       )
       .map((h) => h.id);
 
-    let assetStates: AssetState[] = [];
-
-    if (siteIds && siteIds.length > 0) {
-      assetStates = await this.assetStateRepository.find({
-        where: { siteId: In(siteIds), isActive: true },
-      });
-    } else {
-      const firstAsset =
-        assetIds.length > 0
-          ? await this.assetRepository.findOne({
-              where: { id: assetIds[0] },
-              select: ['siteId'],
-            })
-          : null;
-
-      if (firstAsset?.siteId) {
-        assetStates = await this.assetStateRepository.find({
-          where: { siteId: firstAsset.siteId, isActive: true },
-        });
-      }
-    }
-
     const lostMissingStateIds = assetStates
       .filter((s) => {
         const nameLower = s.name.toLowerCase();
@@ -230,51 +239,6 @@ export class InsightService {
       })
       .map((s) => s.id);
 
-    const goodHealthCount = await this.assetRepository.count({
-      where: {
-        id: In(assetIds),
-        healthStatusId: In(goodHealthIds.length > 0 ? goodHealthIds : [-1]),
-      },
-    });
-
-    const needsRepairCount = await this.assetRepository.count({
-      where: {
-        id: In(assetIds),
-        healthStatusId: In(poorHealthIds.length > 0 ? poorHealthIds : [-1]),
-      },
-    });
-
-    const lostMissingCount = await this.assetRepository.count({
-      where: {
-        id: In(assetIds),
-        assetStateId: In(
-          lostMissingStateIds.length > 0 ? lostMissingStateIds : [-1],
-        ),
-      },
-    });
-
-    let complianceStatuses: ComplianceStatus[] = [];
-
-    if (siteIds && siteIds.length > 0) {
-      complianceStatuses = await this.complianceStatusRepository.find({
-        where: { siteId: In(siteIds), isActive: true },
-      });
-    } else {
-      const firstAsset =
-        assetIds.length > 0
-          ? await this.assetRepository.findOne({
-              where: { id: assetIds[0] },
-              select: ['siteId'],
-            })
-          : null;
-
-      if (firstAsset?.siteId) {
-        complianceStatuses = await this.complianceStatusRepository.find({
-          where: { siteId: firstAsset.siteId, isActive: true },
-        });
-      }
-    }
-
     const compliantStatusIds = complianceStatuses
       .filter((cs) =>
         ['compliant', 'approved', 'passed', 'conforming'].some((keyword) =>
@@ -283,21 +247,50 @@ export class InsightService {
       )
       .map((cs) => cs.id);
 
-    const compliantCount = await this.assetRepository.count({
-      where: {
-        id: In(assetIds),
-        complianceStatusId: In(
+    const counts = await this.assetRepository
+      .createQueryBuilder('a')
+      .select(
+        'SUM(CASE WHEN a.healthStatusId IN (:...goodHealthIds) THEN 1 ELSE 0 END)',
+        'goodHealthCount',
+      )
+      .addSelect(
+        'SUM(CASE WHEN a.healthStatusId IN (:...poorHealthIds) THEN 1 ELSE 0 END)',
+        'needsRepairCount',
+      )
+      .addSelect(
+        'SUM(CASE WHEN a.assetStateId IN (:...lostMissingStateIds) THEN 1 ELSE 0 END)',
+        'lostMissingCount',
+      )
+      .addSelect(
+        'SUM(CASE WHEN a.complianceStatusId IN (:...compliantStatusIds) THEN 1 ELSE 0 END)',
+        'compliantCount',
+      )
+      .addSelect(
+        'SUM(CASE WHEN a.assignedToId IS NOT NULL THEN 1 ELSE 0 END)',
+        'utilizedAssetCount',
+      )
+      .where('a.id IN (:...assetIds)', {
+        assetIds,
+        goodHealthIds: goodHealthIds.length > 0 ? goodHealthIds : [-1],
+        poorHealthIds: poorHealthIds.length > 0 ? poorHealthIds : [-1],
+        lostMissingStateIds:
+          lostMissingStateIds.length > 0 ? lostMissingStateIds : [-1],
+        compliantStatusIds:
           compliantStatusIds.length > 0 ? compliantStatusIds : [-1],
-        ),
-      },
-    });
+      })
+      .getRawOne<{
+        goodHealthCount: string | null;
+        needsRepairCount: string | null;
+        lostMissingCount: string | null;
+        compliantCount: string | null;
+        utilizedAssetCount: string | null;
+      }>();
 
-    const utilizedAssetCount = await this.assetRepository.count({
-      where: {
-        id: In(assetIds),
-        assignedToId: Not(IsNull()),
-      },
-    });
+    const goodHealthCount = parseInt(counts?.goodHealthCount || '0', 10);
+    const needsRepairCount = parseInt(counts?.needsRepairCount || '0', 10);
+    const lostMissingCount = parseInt(counts?.lostMissingCount || '0', 10);
+    const compliantCount = parseInt(counts?.compliantCount || '0', 10);
+    const utilizedAssetCount = parseInt(counts?.utilizedAssetCount || '0', 10);
 
     return {
       total: { count: total, percentage: 100, trend: 'stable' },
@@ -331,8 +324,6 @@ export class InsightService {
       },
     };
   }
-
-  // ─── Lifecycle breakdowns ─────────────────────────────────────────────────────
 
   private async getLifecycleBreakdown(
     siteId: number,
@@ -383,7 +374,6 @@ export class InsightService {
 
     const siteIds = sites.map((s) => s.id);
 
-    // Fetch default visible states across all sites
     const defaultVisibleStates = await this.assetStateRepository.find({
       where: {
         siteId: In(siteIds),
@@ -395,7 +385,6 @@ export class InsightService {
 
     if (defaultVisibleStates.length === 0) return [];
 
-    // Show state globally if visible on AT LEAST ONE site
     const defaultVisibleNames = new Set(
       defaultVisibleStates.map((s) => s.name),
     );
@@ -429,7 +418,6 @@ export class InsightService {
       .filter((s) => s.count > 0)
       .sort((a, b) => b.count - a.count);
   }
-  // ─── Category breakdown ───────────────────────────────────────────────────────
 
   private async getCategoryBreakdown(siteId: number): Promise<CategoryData[]> {
     const categoryAssets = await this.assetRepository.find({
@@ -440,7 +428,6 @@ export class InsightService {
     const total = categoryAssets.length;
     if (total === 0) return [];
 
-    // Build map: categoryName -> { count, assetIds }
     const categoryMap = new Map<
       string,
       { count: number; assetIds: number[] }
@@ -457,7 +444,6 @@ export class InsightService {
       }
     });
 
-    // Fetch all active maintenance issues for assets in this site
     const allAssetIds = categoryAssets.map((a) => a.id);
     const issues =
       allAssetIds.length > 0
@@ -467,7 +453,6 @@ export class InsightService {
           })
         : [];
 
-    // Build map: assetId -> issue count
     const issueCountMap = new Map<number, number>();
     issues.forEach((issue) => {
       issueCountMap.set(
@@ -489,8 +474,6 @@ export class InsightService {
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
   }
-
-  // ─── Department Health breakdown ──────────────────────────────────────────────
 
   private async getDepartmentHealthBreakdown(
     siteId: number,
@@ -524,7 +507,6 @@ export class InsightService {
         .map((h) => h.id),
     );
 
-    // Group assets by department
     const deptMap = new Map<
       string,
       { total: number; good: number; poor: number }
@@ -618,8 +600,6 @@ export class InsightService {
       }))
       .sort((a, b) => b.averageHealthPercentage - a.averageHealthPercentage);
   }
-
-  // ─── Private trend data methods (accept days: number) ────────────────────────
 
   private async getTotalAssetsTrendData(
     siteId: number,
@@ -836,8 +816,6 @@ export class InsightService {
     return result;
   }
 
-  // ─── Site utilization ─────────────────────────────────────────────────────────
-
   private async getSiteUtilization(siteId: number): Promise<SiteUtilization> {
     const site = await this.siteRepository.findOne({ where: { id: siteId } });
 
@@ -884,8 +862,6 @@ export class InsightService {
       workingAssets,
     };
   }
-
-  // ─── Public dashboard methods ─────────────────────────────────────────────────
 
   async getDefaultAssetStates(siteId: number): Promise<AssetState[]> {
     return this.assetStateRepository.find({
@@ -936,13 +912,11 @@ export class InsightService {
       this.getGlobalDepartmentHealthBreakdown(siteIds),
     ]);
 
-    // Fetch category assets with relations
     const categoryAssets = await this.assetRepository.find({
       where: { siteId: In(siteIds), isActive: true },
       relations: ['category'],
     });
 
-    // Build categoryName -> { count, assetIds }
     const categoryMap = new Map<string, number>();
     const categoryAssetIdsMap = new Map<string, number[]>();
 
@@ -958,7 +932,6 @@ export class InsightService {
       }
     });
 
-    // Fetch all active maintenance issues for all assets across sites
     const allCategoryAssetIds = categoryAssets.map((a) => a.id);
     const issues =
       allCategoryAssetIds.length > 0
@@ -968,7 +941,6 @@ export class InsightService {
           })
         : [];
 
-    // Build map: assetId -> issue count
     const issueCountMap = new Map<number, number>();
     issues.forEach((issue) => {
       issueCountMap.set(
@@ -1015,7 +987,7 @@ export class InsightService {
     userId: number,
     siteId: number,
   ): Promise<SiteDashboard> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const cacheKey = INSIGHT_CACHE_KEYS.SITE_DASHBOARD(siteId);
     const cached = await this.cacheService.get<SiteDashboard>(cacheKey);
@@ -1065,15 +1037,13 @@ export class InsightService {
     return result;
   }
 
-  // ─── Public site trend methods (startDate / endDate) ─────────────────────────
-
   async getTotalAssetsTrend(
     userId: number,
     siteId: number,
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.TOTAL_ASSETS_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1089,7 +1059,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.GOOD_HEALTH_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1105,7 +1075,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.NEEDING_REPAIR_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1121,7 +1091,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.LOST_MISSING_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1137,7 +1107,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.COMPLIANCE_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1153,7 +1123,7 @@ export class InsightService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     const days = this.parseDateRange(startDate, endDate);
     const cacheKey = INSIGHT_CACHE_KEYS.ASSET_UTILIZATION_TREND(siteId, days);
     const cached = await this.cacheService.get<TrendDataPoint[]>(cacheKey);
@@ -1162,8 +1132,6 @@ export class InsightService {
     await this.cacheService.set(cacheKey, result, 1800);
     return result;
   }
-
-  // ─── Public global trend methods (startDate / endDate) ───────────────────────
 
   async getGlobalTotalAssetsTrend(
     userId: number,
@@ -1512,8 +1480,6 @@ export class InsightService {
     await this.cacheService.set(cacheKey, result, 1800);
     return result;
   }
-
-  // ─── Cache invalidation ───────────────────────────────────────────────────────
 
   async invalidateSiteInsightCaches(siteId: number): Promise<void> {
     await Promise.all([

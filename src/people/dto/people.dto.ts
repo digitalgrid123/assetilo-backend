@@ -1,22 +1,15 @@
 import { Type } from 'class-transformer';
-import {
-  IsString,
-  IsOptional,
-  IsNumber,
-  IsEnum,
-  Min,
-  Max,
-} from 'class-validator';
+import { IsString, IsOptional, IsInt, IsEnum, Min, Max } from 'class-validator';
 
 export class PeopleFilterDto {
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   page: number = 1;
 
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Max(100)
@@ -37,13 +30,13 @@ export class PeopleFilterDto {
 
 export class TaskFilterDto {
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   limit: number = 10;
 
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   page: number = 1;
@@ -61,12 +54,12 @@ export class TaskFilterDto {
   search?: string;
 
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assignedToId?: number;
 
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assetId?: number;
 }
@@ -75,7 +68,7 @@ export class PersonDetailsDto {
   id: number;
   name: string;
   email: string;
-  profilePicture?: string | null; // Correct field name from User entity
+  profilePicture?: string | null;
   role: string;
   department: {
     id: number;
@@ -92,7 +85,7 @@ export class PersonSummaryDto {
   id: number;
   name: string;
   email: string;
-  profilePicture?: string | null; // Correct field name from User entity
+  profilePicture?: string | null;
   role: string;
   department: string;
   assetAssignedCount: number;

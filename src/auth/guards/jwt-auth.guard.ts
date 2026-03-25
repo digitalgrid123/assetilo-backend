@@ -6,7 +6,6 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
-import { User } from '../entities/user.entity';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -17,22 +16,21 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   canActivate(
     context: ExecutionContext,
   ): boolean | Promise<boolean> | Observable<boolean> {
-    // Check if route is marked as public
     const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [
       context.getHandler(),
       context.getClass(),
     ]);
 
     if (isPublic) {
-      return true; // ✅ Skip authentication
+      return true;
     }
 
     return super.canActivate(context);
   }
 
-  handleRequest<TUser extends object = User>(
+  handleRequest<TUser = any>(
     err: any,
-    user: TUser | null,
+    user: TUser | false | null,
     info?: { name?: string },
   ): TUser {
     if (err || !user) {

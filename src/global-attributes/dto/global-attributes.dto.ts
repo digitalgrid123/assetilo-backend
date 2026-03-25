@@ -76,7 +76,7 @@ export class UpdateComplianceStatusDto {
   siteIds?: number[];
 }
 
-// Health Status DTO (renamed from Asset Health)
+// Health Status DTO
 export class CreateHealthStatusDto {
   @IsString()
   @IsNotEmpty({ message: 'Health status name is required' })

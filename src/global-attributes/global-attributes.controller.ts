@@ -46,7 +46,6 @@ export class GlobalAttributesController {
     private readonly globalAttributesService: GlobalAttributesService,
   ) {}
 
-  // ========== GET ALL ATTRIBUTES (CONSOLIDATED ENDPOINT) ==========
   @UseGuards(JwtAuthGuard)
   @Get('all/site/:siteId')
   async getAllAttributes(
@@ -59,7 +58,6 @@ export class GlobalAttributesController {
     });
   }
 
-  // ========== LOCATIONS ==========
   @UseGuards(JwtAuthGuard)
   @Post('locations')
   async createLocation(
@@ -120,7 +118,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== COMPLIANCE STATUS ==========
   @UseGuards(JwtAuthGuard)
   @Post('compliance-statuses')
   async createComplianceStatus(
@@ -181,7 +178,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== HEALTH STATUS ==========
   @UseGuards(JwtAuthGuard)
   @Post('health-statuses')
   async createHealthStatus(
@@ -242,7 +238,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== ASSET STATE ==========
   @UseGuards(JwtAuthGuard)
   @Post('asset-states')
   async createAssetState(
@@ -303,7 +298,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== CRITICALITY ==========
   @UseGuards(JwtAuthGuard)
   @Post('criticalities')
   async createCriticality(
@@ -364,7 +358,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== CATEGORY ==========
   @UseGuards(JwtAuthGuard)
   @Post('categories')
   async createCategory(
@@ -422,7 +415,6 @@ export class GlobalAttributesController {
     );
   }
 
-  // ========== DEPARTMENT ==========
   @UseGuards(JwtAuthGuard)
   @Post('departments')
   async createDepartment(

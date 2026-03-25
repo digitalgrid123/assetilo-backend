@@ -15,12 +15,14 @@ import { EmailModule } from '../email/email.module';
 import { OrganizationService } from './services/organization.service';
 import { OrganizationController } from './controllers/organization.controller';
 import { GlobalAttributesModule } from '../global-attributes/global-attributes.module';
+import { SharedModule } from '../shared/shared.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Organization, Site, SiteMember, User]),
     EmailModule,
     GlobalAttributesModule,
+    SharedModule,
   ],
   providers: [OrganizationService, SiteService],
   controllers: [OrganizationController, SiteController, InvitationController],

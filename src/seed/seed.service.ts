@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { User } from '../auth/entities/user.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import { Site } from '../organization/entities/site.entity';
@@ -72,6 +73,7 @@ export class SeedService {
     @InjectRepository(Criticality)
     private criticalityRepo: Repository<Criticality>,
     private defaultSeeder: DefaultAttributesSeeder,
+    private dataSource: DataSource,
   ) {}
 
   private ASSET_NAMES = [
@@ -376,7 +378,6 @@ export class SeedService {
     'Tool Carts',
     'Workstations',
     'Safety Equipment',
-    'Safety Equipment',
     'Hard Hats & Helmets',
     'Safety Glasses & Face Protection',
     'Respiratory Protection',
@@ -407,7 +408,6 @@ export class SeedService {
     'Lighting',
     'LED Fixtures',
     'Fluorescent Lights',
-    'Emergency Lighting',
     'Exit Signs',
     'Motion Sensors',
     'Occupancy Sensors',
@@ -427,7 +427,6 @@ export class SeedService {
     'Card Readers & Keypads',
     'Locks & Latches',
     'Intrusion Detection',
-    'Motion Sensors',
     'Door Sensors',
     'Glass Break Detectors',
     'Control Panels',
@@ -939,126 +938,138 @@ export class SeedService {
       activityLogs: 0,
     };
 
-    // Create 3 sites
-    for (let i = 1; i <= 3; i++) {
-      const site = this.siteRepo.create({
-        name: `${['Main Warehouse', 'Central Office', 'Production Facility'][i - 1]}`,
-        systemCode: `SITE-${i}-${Date.now()}`,
-        organizationId: org.id,
-        country: 'Nigeria',
-        state: 'Lagos',
-        city: 'Lagos',
-        street: `${i} Industrial Street`,
-        postalCode: `10000${i}`,
-        iconColor: ['#3B82F6', '#10B981', '#F59E0B'][i - 1],
-      });
-      const savedSite = await this.siteRepo.save(site);
+    const siteConfigs = [
+      { name: 'Main Warehouse', color: '#3B82F6' },
+      { name: 'Central Office', color: '#10B981' },
+      { name: 'Production Facility', color: '#F59E0B' },
+    ];
+
+    for (let i = 0; i < siteConfigs.length; i++) {
+      const cfg = siteConfigs[i];
+
+      const site = await this.siteRepo.save(
+        this.siteRepo.create({
+          name: cfg.name,
+          systemCode: `SITE-${i + 1}-${Date.now()}`,
+          organizationId: org.id,
+          country: 'Nigeria',
+          state: 'Lagos',
+          city: 'Lagos',
+          street: `${i + 1} Industrial Street`,
+          postalCode: `10000${i + 1}`,
+          iconColor: cfg.color,
+        }),
+      );
       summary.sites++;
 
-      // Seed default attributes
-      await this.defaultSeeder.seedAllDefaults(savedSite.id, org.id, user.id);
+      await this.defaultSeeder.seedAllDefaults(site.id, org.id, user.id);
 
-      // Create Site Members - only authenticated user
-      const mainSiteMember = this.siteMemberRepo.create({
-        userId: user.id,
-        siteId: savedSite.id,
-        email: user.email,
-        role: SiteMemberRole.SITE_ADMIN,
-        status: InvitationStatus.ACTIVE,
-        dateJoined: new Date(),
-      });
-      await this.siteMemberRepo.save(mainSiteMember);
+      await this.siteMemberRepo.save(
+        this.siteMemberRepo.create({
+          userId: user.id,
+          siteId: site.id,
+          email: user.email,
+          role: SiteMemberRole.SITE_ADMIN,
+          status: InvitationStatus.ACTIVE,
+          dateJoined: new Date(),
+        }),
+      );
       summary.siteMembers++;
-
-      // Seed 150+ Categories - Check for existing first
-      const categories: Category[] = [];
-      for (let j = 0; j < this.CATEGORIES.length; j++) {
-        const existing = await this.categoryRepo.findOne({
-          where: { name: this.CATEGORIES[j], siteId: savedSite.id },
-        });
-
-        if (!existing) {
-          const cat = this.categoryRepo.create({
-            name: this.CATEGORIES[j],
-            systemCode: `CAT-${savedSite.id}-${j + 1}`,
-            siteId: savedSite.id,
-            organizationId: org.id,
-            createdBy: user.id,
-          });
-          categories.push(await this.categoryRepo.save(cat));
-          summary.categories++;
-        } else {
-          categories.push(existing);
-        }
-      }
-
-      // Seed 150+ Locations - Check for existing first
-      const locations: Location[] = [];
-      for (let j = 0; j < this.LOCATIONS.length; j++) {
-        const existing = await this.locationRepo.findOne({
-          where: { name: this.LOCATIONS[j], siteId: savedSite.id },
-        });
-
-        if (!existing) {
-          const loc = this.locationRepo.create({
-            name: this.LOCATIONS[j],
-            systemCode: `LOC-${savedSite.id}-${j + 1}`,
-            siteId: savedSite.id,
-            organizationId: org.id,
-            createdBy: user.id,
-          });
-          locations.push(await this.locationRepo.save(loc));
-          summary.locations++;
-        } else {
-          locations.push(existing);
-        }
-      }
-
-      // Seed 150+ Departments - Check for existing first
-      const departments: Department[] = [];
-      for (let j = 0; j < this.DEPARTMENTS.length; j++) {
-        const existing = await this.deptRepo.findOne({
-          where: { name: this.DEPARTMENTS[j], siteId: savedSite.id },
-        });
-
-        if (!existing) {
-          const dept = this.deptRepo.create({
-            name: this.DEPARTMENTS[j],
-            systemCode: `DEPT-${savedSite.id}-${j + 1}`,
-            siteId: savedSite.id,
-            organizationId: org.id,
-            createdBy: user.id,
-          });
-          departments.push(await this.deptRepo.save(dept));
-          summary.departments++;
-        } else {
-          departments.push(existing);
-        }
-      }
-
-      // Get seeded attributes
-      const healthStatuses = await this.healthRepo.find({
-        where: { siteId: savedSite.id },
+      const existingCats = await this.categoryRepo.find({
+        where: { siteId: site.id },
+        select: ['name'],
       });
-      const complianceStatuses = await this.complianceRepo.find({
-        where: { siteId: savedSite.id },
-      });
-      const assetStates = await this.stateRepo.find({
-        where: { siteId: savedSite.id },
-      });
-      const criticalities = await this.criticalityRepo.find({
-        where: { siteId: savedSite.id },
+      const existingCatNames = new Set(existingCats.map((c) => c.name));
+
+      const newCatEntities = this.CATEGORIES.filter(
+        (name) => !existingCatNames.has(name),
+      ).map((name, j) =>
+        this.categoryRepo.create({
+          name,
+          systemCode: `CAT-${site.id}-${j + 1}`,
+          siteId: site.id,
+          organizationId: org.id,
+          createdBy: user.id,
+        }),
+      );
+
+      const insertedCats =
+        newCatEntities.length > 0
+          ? await this.categoryRepo.save(newCatEntities, { chunk: 50 })
+          : [];
+      summary.categories += insertedCats.length;
+
+      const categories = await this.categoryRepo.find({
+        where: { siteId: site.id },
       });
 
-      // Seed 150 Assets per site (450 total across 3 sites)
+      const existingLocs = await this.locationRepo.find({
+        where: { siteId: site.id },
+        select: ['name'],
+      });
+      const existingLocNames = new Set(existingLocs.map((l) => l.name));
+
+      const newLocEntities = this.LOCATIONS.filter(
+        (name) => !existingLocNames.has(name),
+      ).map((name, j) =>
+        this.locationRepo.create({
+          name,
+          systemCode: `LOC-${site.id}-${j + 1}`,
+          siteId: site.id,
+          organizationId: org.id,
+          createdBy: user.id,
+        }),
+      );
+
+      const insertedLocs =
+        newLocEntities.length > 0
+          ? await this.locationRepo.save(newLocEntities, { chunk: 50 })
+          : [];
+      summary.locations += insertedLocs.length;
+
+      const locations = await this.locationRepo.find({
+        where: { siteId: site.id },
+      });
+
+      const existingDepts = await this.deptRepo.find({
+        where: { siteId: site.id },
+        select: ['name'],
+      });
+      const existingDeptNames = new Set(existingDepts.map((d) => d.name));
+
+      const newDeptEntities = this.DEPARTMENTS.filter(
+        (name) => !existingDeptNames.has(name),
+      ).map((name, j) =>
+        this.deptRepo.create({
+          name,
+          systemCode: `DEPT-${site.id}-${j + 1}`,
+          siteId: site.id,
+          organizationId: org.id,
+          createdBy: user.id,
+        }),
+      );
+
+      const insertedDepts =
+        newDeptEntities.length > 0
+          ? await this.deptRepo.save(newDeptEntities, { chunk: 50 })
+          : [];
+      summary.departments += insertedDepts.length;
+
+      const departments = await this.deptRepo.find({
+        where: { siteId: site.id },
+      });
+
+      const [healthStatuses, complianceStatuses, assetStates, criticalities] =
+        await Promise.all([
+          this.healthRepo.find({ where: { siteId: site.id } }),
+          this.complianceRepo.find({ where: { siteId: site.id } }),
+          this.stateRepo.find({ where: { siteId: site.id } }),
+          this.criticalityRepo.find({ where: { siteId: site.id } }),
+        ]);
       const assetCount = 150;
-      const assets: Asset[] = [];
+      const assetEntities: Asset[] = [];
 
       for (let j = 0; j < assetCount; j++) {
-        const daysAgo = Math.floor((j / assetCount) * 90);
-        const createdAtDate = new Date();
-        createdAtDate.setDate(createdAtDate.getDate() - daysAgo);
-
         const category = categories[j % categories.length];
         const priceRange: { min: number; max: number } = this.PRICE_RANGES[
           category.name
@@ -1067,114 +1078,135 @@ export class SeedService {
         const purchaseCost = this.randomBetween(priceRange.min, priceRange.max);
         const currentValue = purchaseCost * (0.6 + Math.random() * 0.35);
 
-        const asset = this.assetRepo.create({
-          name: this.ASSET_NAMES[j % this.ASSET_NAMES.length],
-          assetTagId: `ASSET-${savedSite.id}-${String(j + 1).padStart(5, '0')}`,
-          description: `${category.name} - Asset in operational condition`,
-          purchaseDate: this.randomDate(-730, -60),
-          purchaseCost: Math.round(purchaseCost * 100) / 100,
-          currentValue: Math.round(currentValue * 100) / 100,
-          brand: this.BRANDS[Math.floor(Math.random() * this.BRANDS.length)],
-          model: `Model-${String(Math.floor(Math.random() * 5000)).padStart(4, '0')}`,
-          serialNumber: `SN-${Date.now()}-${j}-${String(Math.random()).slice(2, 8)}`,
-          warrantyExpiry: this.randomDate(30, 1095),
-          lastMaintenanceDate: this.randomDate(-90, -5),
-          nextMaintenanceDate: this.randomDate(5, 180),
-          maintenanceScheduleFrequency: this.randomEnum(
-            MaintenanceScheduleFrequency,
+        assetEntities.push(
+          this.assetRepo.create({
+            name: this.ASSET_NAMES[j % this.ASSET_NAMES.length],
+            assetTagId: `ASSET-${site.id}-${String(j + 1).padStart(5, '0')}`,
+            description: `${category.name} - Asset in operational condition`,
+            purchaseDate: this.randomDate(-730, -60),
+            purchaseCost: Math.round(purchaseCost * 100) / 100,
+            currentValue: Math.round(currentValue * 100) / 100,
+            brand: this.BRANDS[Math.floor(Math.random() * this.BRANDS.length)],
+            model: `Model-${String(Math.floor(Math.random() * 5000)).padStart(4, '0')}`,
+            serialNumber: `SN-${randomUUID()}`,
+            warrantyExpiry: this.randomDate(30, 1095),
+            lastMaintenanceDate: this.randomDate(-90, -5),
+            nextMaintenanceDate: this.randomDate(5, 180),
+            maintenanceScheduleFrequency: this.randomEnum(
+              MaintenanceScheduleFrequency,
+            ),
+            maintenanceUpToDate: Math.random() > 0.25,
+            failureProbability: Math.floor(Math.random() * 100),
+            categoryId: category.id,
+            locationId:
+              locations[Math.floor(Math.random() * locations.length)].id,
+            departmentId:
+              departments[Math.floor(Math.random() * departments.length)].id,
+            healthStatusId:
+              healthStatuses[Math.floor(Math.random() * healthStatuses.length)]
+                .id,
+            complianceStatusId:
+              complianceStatuses[
+                Math.floor(Math.random() * complianceStatuses.length)
+              ].id,
+            assetStateId:
+              assetStates[Math.floor(Math.random() * assetStates.length)].id,
+            criticalityId:
+              criticalities[Math.floor(Math.random() * criticalities.length)]
+                .id,
+            assignedToId: user.id,
+            maintainedById: user.id,
+            siteId: site.id,
+            organizationId: org.id,
+            createdBy: user.id,
+          }),
+        );
+      }
+
+      const savedAssets = await this.assetRepo.save(assetEntities, {
+        chunk: 50,
+      });
+      summary.assets += savedAssets.length;
+
+      const updates = savedAssets.map((asset, j) => {
+        const daysAgo = Math.floor((j / assetCount) * 90);
+        const createdAt = new Date();
+        createdAt.setDate(createdAt.getDate() - daysAgo);
+        return { id: asset.id, createdAt };
+      });
+
+      const CHUNK = 50;
+      for (let c = 0; c < updates.length; c += CHUNK) {
+        const batch = updates.slice(c, c + CHUNK);
+        await Promise.all(
+          batch.map(({ id, createdAt }) =>
+            this.assetRepo
+              .createQueryBuilder()
+              .update(Asset)
+              .set({ createdAt })
+              .where('id = :id', { id })
+              .execute(),
           ),
-          maintenanceUpToDate: Math.random() > 0.25,
-          failureProbability: Math.floor(Math.random() * 100),
-          categoryId: category.id,
-          locationId:
-            locations[Math.floor(Math.random() * locations.length)].id,
-          departmentId:
-            departments[Math.floor(Math.random() * departments.length)].id,
-          healthStatusId:
-            healthStatuses[Math.floor(Math.random() * healthStatuses.length)]
-              .id,
-          complianceStatusId:
-            complianceStatuses[
-              Math.floor(Math.random() * complianceStatuses.length)
-            ].id,
-          assetStateId:
-            assetStates[Math.floor(Math.random() * assetStates.length)].id,
-          criticalityId:
-            criticalities[Math.floor(Math.random() * criticalities.length)].id,
-          assignedToId: user.id,
-          maintainedById: user.id,
-          siteId: savedSite.id,
-          organizationId: org.id,
-          createdBy: user.id,
-        });
+        );
+      }
 
-        const savedAsset = await this.assetRepo.save(asset);
+      const auditEntities = savedAssets.map((asset) => ({
+        assetId: asset.id,
+        actionType: AuditActionType.ASSET_CREATED,
+        description: 'Asset created via demo seeder',
+        performedBy: user.id,
+      }));
+      await this.auditRepo.save(auditEntities, { chunk: 50 });
+      summary.auditLogs += auditEntities.length;
 
-        await this.assetRepo
-          .createQueryBuilder()
-          .update(Asset)
-          .set({ createdAt: createdAtDate })
-          .where('id = :id', { id: savedAsset.id })
-          .execute();
+      const docTypes = ['Manual', 'Warranty', 'Certificate', 'Specification'];
+      const docEntities: Partial<AssetDocument>[] = [];
 
-        assets.push(savedAsset);
-        summary.assets++;
-
-        await this.auditRepo.save({
-          assetId: savedAsset.id,
-          actionType: AuditActionType.ASSET_CREATED,
-          description: 'Asset created via demo seeder',
-          performedBy: user.id,
-        });
-        summary.auditLogs++;
-
-        // 1-3 Documents per asset
-        for (let d = 0; d < 1 + Math.floor(Math.random() * 3); d++) {
-          const docTypes = [
-            'Manual',
-            'Warranty',
-            'Certificate',
-            'Specification',
-          ];
+      for (const asset of savedAssets) {
+        const docCount = 1 + Math.floor(Math.random() * 3);
+        for (let d = 0; d < docCount; d++) {
           const docType = docTypes[d % docTypes.length];
-
-          await this.docRepo.save({
-            assetId: savedAsset.id,
+          docEntities.push({
+            assetId: asset.id,
             type: DocumentType.DOCUMENT,
             name: `${docType}-${d + 1}.pdf`,
-            url: `https://documents.example.com/${savedAsset.id}/${docType.toLowerCase()}-${d}.pdf`,
-            description: `${docType} documentation for ${savedAsset.name}`,
+            url: `https://documents.example.com/${asset.id}/${docType.toLowerCase()}-${d}.pdf`,
+            description: `${docType} documentation for ${asset.name}`,
             mimeType: 'application/pdf',
-            fileSize: Math.floor(Math.random() * 10000000) + 500000,
+            fileSize: Math.floor(Math.random() * 10_000_000) + 500_000,
             uploadedBy: user.id,
           });
-          summary.documents++;
         }
+      }
+      await this.docRepo.save(docEntities, { chunk: 100 });
+      summary.documents += docEntities.length;
 
-        // 2-4 Updates per asset
-        const updateMessages = [
-          'Initial setup completed. Asset is operational.',
-          'Scheduled maintenance performed successfully.',
-          'Minor repairs completed. Asset functioning normally.',
-          'Software updated to latest version.',
-          'Hardware inspection completed with no issues found.',
-          'Calibration performed and verified.',
-          'Battery replaced due to degradation.',
-          'Preventive maintenance completed ahead of schedule.',
-        ];
+      const updateMessages = [
+        'Initial setup completed. Asset is operational.',
+        'Scheduled maintenance performed successfully.',
+        'Minor repairs completed. Asset functioning normally.',
+        'Software updated to latest version.',
+        'Hardware inspection completed with no issues found.',
+        'Calibration performed and verified.',
+        'Battery replaced due to degradation.',
+        'Preventive maintenance completed ahead of schedule.',
+      ];
 
-        for (let u = 0; u < 2 + Math.floor(Math.random() * 3); u++) {
-          await this.updateRepo.save({
-            assetId: savedAsset.id,
+      const updateEntities: Partial<AssetUpdate>[] = [];
+      for (const asset of savedAssets) {
+        const updateCount = 2 + Math.floor(Math.random() * 3);
+        for (let u = 0; u < updateCount; u++) {
+          updateEntities.push({
+            assetId: asset.id,
             content:
               updateMessages[Math.floor(Math.random() * updateMessages.length)],
             createdBy: user.id,
           });
-          summary.updates++;
         }
       }
+      await this.updateRepo.save(updateEntities, { chunk: 100 });
+      summary.updates += updateEntities.length;
 
-      // Seed 20-30 Issues per site
       const issueNames = [
         'Overheating detected',
         'Battery degradation',
@@ -1193,23 +1225,20 @@ export class SeedService {
         'Memory errors',
       ];
 
-      for (let j = 0; j < 20 + Math.floor(Math.random() * 11); j++) {
-        const asset = assets[Math.floor(Math.random() * assets.length)];
+      const issueCount = 20 + Math.floor(Math.random() * 11);
+      const issueEntities = Array.from({ length: issueCount }, (_, j) => ({
+        assetId: savedAssets[Math.floor(Math.random() * savedAssets.length)].id,
+        name: issueNames[j % issueNames.length],
+        description: 'Issue reported by operator during routine inspection',
+        reportedDate: this.randomDate(-30, 0),
+        status: this.randomEnum(IssueStatus),
+        reportedBy: user.id,
+        createdBy: user.id,
+        maintainedBy: user.id,
+      }));
+      await this.issueRepo.save(issueEntities, { chunk: 50 });
+      summary.issues += issueEntities.length;
 
-        await this.issueRepo.save({
-          assetId: asset.id,
-          name: issueNames[j % issueNames.length],
-          description: 'Issue reported by operator during routine inspection',
-          reportedDate: this.randomDate(-30, 0),
-          status: this.randomEnum(IssueStatus),
-          reportedBy: user.id,
-          createdBy: user.id,
-          maintainedBy: user.id,
-        });
-        summary.issues++;
-      }
-
-      // Seed 30-50 Tasks per site
       const taskNames = [
         'Monthly Inspection',
         'Replace Battery',
@@ -1228,11 +1257,12 @@ export class SeedService {
         'Seal Inspection',
       ];
 
-      for (let j = 0; j < 30 + Math.floor(Math.random() * 21); j++) {
-        const asset = assets[Math.floor(Math.random() * assets.length)];
-
-        await this.taskRepo.save({
-          siteId: savedSite.id,
+      const taskCount = 30 + Math.floor(Math.random() * 21);
+      const taskEntities = Array.from({ length: taskCount }, (_, j) => {
+        const asset =
+          savedAssets[Math.floor(Math.random() * savedAssets.length)];
+        return {
+          siteId: site.id,
           assetId: asset.id,
           name: taskNames[j % taskNames.length],
           description: `Scheduled maintenance task for ${asset.name}`,
@@ -1242,39 +1272,36 @@ export class SeedService {
           dueDate: this.randomDate(-10, 60),
           sourceType: TaskSourceType.MAINTENANCE_SCHEDULE,
           createdBy: user.id,
-        });
-        summary.tasks++;
-      }
+        };
+      });
+      await this.taskRepo.save(taskEntities, { chunk: 50 });
+      summary.tasks += taskEntities.length;
 
-      // Seed 10 Notes per site
-      for (let j = 0; j < 10; j++) {
-        await this.noteRepo.save({
-          userId: user.id,
-          siteId: savedSite.id,
-          title: `Note ${j + 1}`,
-          content: `Important operational note for site management and asset tracking purposes.`,
-          createdBy: user.id,
-        });
-        summary.notes++;
-      }
+      const noteEntities = Array.from({ length: 10 }, (_, j) => ({
+        userId: user.id,
+        siteId: site.id,
+        title: `Note ${j + 1}`,
+        content: `Important operational note for site management and asset tracking purposes.`,
+        createdBy: user.id,
+      }));
+      await this.noteRepo.save(noteEntities, { chunk: 10 });
+      summary.notes += noteEntities.length;
 
-      // Seed 15 Activity Logs per site
       const activityTypes = [
         PersonActivityType.ASSET_ASSIGNED,
         PersonActivityType.TASK_COMPLETED,
         PersonActivityType.LOGIN,
       ];
 
-      for (let j = 0; j < 15; j++) {
-        await this.activityRepo.save({
-          userId: user.id,
-          siteId: savedSite.id,
-          actionType: activityTypes[j % activityTypes.length],
-          description: `Activity log entry ${j + 1}`,
-          performedBy: user.id,
-        });
-        summary.activityLogs++;
-      }
+      const activityEntities = Array.from({ length: 15 }, (_, j) => ({
+        userId: user.id,
+        siteId: site.id,
+        actionType: activityTypes[j % activityTypes.length],
+        description: `Activity log entry ${j + 1}`,
+        performedBy: user.id,
+      }));
+      await this.activityRepo.save(activityEntities, { chunk: 15 });
+      summary.activityLogs += activityEntities.length;
     }
 
     return { message: 'Demo data seeded successfully', summary };
@@ -1282,18 +1309,15 @@ export class SeedService {
 
   async updateDemoDataRoles(email: string) {
     const user = await this.userRepo.findOne({ where: { email } });
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
+    if (!user) throw new NotFoundException('User not found');
 
-    // Update all site members for this user to SUPER_ADMIN
     const result = await this.siteMemberRepo.update(
       { userId: user.id },
       { role: SiteMemberRole.SUPERADMIN },
     );
 
     return {
-      message: 'Roles updated to SUPER_ADMIN successfully',
+      message: 'Roles updated to SUPERADMIN successfully',
       affectedRows: result.affected,
     };
   }

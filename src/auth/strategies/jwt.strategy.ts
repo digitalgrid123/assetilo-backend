@@ -11,16 +11,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../entities/user.entity';
 
-// JWT Payload type
 export interface JwtPayload {
-  sub: number;
+  id: number;
   email: string;
   organizationSlug?: string | null;
   iat?: number;
   exp?: number;
 }
 
-// Extend Express Request type
 export interface RequestWithUser extends Request {
   user: {
     id: number;
@@ -55,15 +53,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     organizationSlug?: string | null;
   }> {
     const user = await this.userRepository.findOne({
-      where: { id: payload.sub },
+      where: { id: payload.id },
     });
 
-    if (!user) throw new UnauthorizedException('User not found');
-    if (!user.isVerified)
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    if (!user.isVerified) {
       throw new UnauthorizedException('User email not verified');
+    }
 
     return {
-      id: payload.sub,
+      id: payload.id,
       email: payload.email,
       organizationSlug: payload.organizationSlug,
     };

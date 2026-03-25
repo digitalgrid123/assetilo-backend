@@ -1,7 +1,7 @@
 import {
   IsString,
   IsOptional,
-  IsNumber,
+  IsInt,
   IsEnum,
   IsDateString,
   MinLength,
@@ -20,10 +20,10 @@ export class CreateTaskDto {
   @IsOptional()
   description?: string;
 
-  @IsNumber()
+  @IsInt()
   assetId: number;
 
-  @IsNumber()
+  @IsInt()
   assignedToId: number;
 
   @IsEnum(TaskPriority)
@@ -44,11 +44,11 @@ export class UpdateTaskDto {
   @IsOptional()
   description?: string;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assetId?: number;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assignedToId?: number;
 
@@ -67,13 +67,13 @@ export class UpdateTaskDto {
 
 export class TaskFilterDto {
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   page: number = 1;
 
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Max(100)
@@ -91,11 +91,11 @@ export class TaskFilterDto {
   @IsOptional()
   priority?: TaskPriority;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assignedToId?: number;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   assetId?: number;
 

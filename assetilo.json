@@ -3205,6 +3205,513 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "25. AI Chat System",
+      "item": [
+        {
+          "name": "25.1 Create Chat Session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set(\"chatSessionId\", jsonData.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"siteId\": {{siteId}},\n  \"title\": \"AI Asset Query Session\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions"]
+            }
+          }
+        },
+        {
+          "name": "25.2 Get All Chat Sessions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions?siteId={{siteId}}&page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions"],
+              "query": [
+                {
+                  "key": "siteId",
+                  "value": "{{siteId}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "25.3 Send Message - Asset Found",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"What is the health status of Server-AC-01?\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"]
+            }
+          }
+        },
+        {
+          "name": "25.4 Send Message - Asset NOT Found",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Tell me about NonExistentAsset-999\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"]
+            }
+          }
+        },
+        {
+          "name": "25.5 Send Message - Definition",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"What is asset health score?\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"]
+            }
+          }
+        },
+        {
+          "name": "25.6 Send Message - Aggregate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Show me all assets in critical condition\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"]
+            }
+          }
+        },
+        {
+          "name": "25.7 Send Message - Write Intent (Blocked)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Update Server-AC-01 health to critical\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"]
+            }
+          }
+        },
+        {
+          "name": "25.8 Get Chat Messages",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}/messages?page=1&limit=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}", "messages"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "25.9 Update Session Title",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Asset Health Queries\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}"]
+            }
+          }
+        },
+        {
+          "name": "25.10 Delete Chat Session",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/sessions/{{chatSessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["chat", "sessions", "{{chatSessionId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "26. AI Agent Monitoring",
+      "item": [
+        {
+          "name": "26.1 Get Agent Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/status/{{siteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "status", "{{siteId}}"]
+            }
+          }
+        },
+        {
+          "name": "26.2 Get All Agent Alerts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/alerts?siteId={{siteId}}&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "alerts"],
+              "query": [
+                {
+                  "key": "siteId",
+                  "value": "{{siteId}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "26.3 Get Alerts - Health Agent Only",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/alerts?siteId={{siteId}}&agentType=health&status=active",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "alerts"],
+              "query": [
+                {
+                  "key": "siteId",
+                  "value": "{{siteId}}"
+                },
+                {
+                  "key": "agentType",
+                  "value": "health"
+                },
+                {
+                  "key": "status",
+                  "value": "active"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "26.4 Manually Run Health Agent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/run/health/{{siteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "run", "health", "{{siteId}}"]
+            }
+          }
+        },
+        {
+          "name": "26.5 Manually Run Finance Agent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/run/finance/{{siteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "run", "finance", "{{siteId}}"]
+            }
+          }
+        },
+        {
+          "name": "26.6 Manually Run Utilization Agent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/run/utilization/{{siteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "run", "utilization", "{{siteId}}"]
+            }
+          }
+        },
+        {
+          "name": "26.7 Acknowledge Alert",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/alerts/{{alertId}}/acknowledge",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "insights",
+                "agents",
+                "alerts",
+                "{{alertId}}",
+                "acknowledge"
+              ]
+            }
+          }
+        },
+        {
+          "name": "26.8 Dismiss Alert",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Issue resolved after maintenance\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/insights/agents/alerts/{{alertId}}/dismiss",
+              "host": ["{{baseUrl}}"],
+              "path": ["insights", "agents", "alerts", "{{alertId}}", "dismiss"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "27. Database Seeding",
+      "item": [
+        {
+          "name": "27.1 Seed Demo Data",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/seed/demo-data",
+              "host": ["{{baseUrl}}"],
+              "path": ["seed", "demo-data"]
+            },
+            "description": "Seeds complete demo data including:\n- Organization\n- Site\n- Locations\n- Categories\n- Departments\n- Asset States\n- Health Statuses\n- Compliance Statuses\n- Criticalities\n- Sample Assets (10+)\n- Site Members\n\nNo authentication required - This is a PUBLIC endpoint."
+          },
+          "response": []
+        },
+        {
+          "name": "27.2 Update Demo Roles",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/seed/update-roles",
+              "host": ["{{baseUrl}}"],
+              "path": ["seed", "update-roles"]
+            },
+            "description": "Updates roles for demo data site members.\n\nNo authentication required - This is a PUBLIC endpoint."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
@@ -3320,6 +3827,14 @@
     },
     {
       "key": "issueId",
+      "value": "1"
+    },
+    {
+      "key": "chatSessionId",
+      "value": "1"
+    },
+    {
+      "key": "alertId",
       "value": "1"
     }
   ]

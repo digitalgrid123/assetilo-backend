@@ -12,10 +12,9 @@ import { User } from '../../auth/entities/user.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
 
-// Asset State Entity
 @Entity('asset_states')
 @Index(['siteId', 'name'], { unique: true })
-@Index(['systemCode'], { unique: true })
+@Index(['siteId', 'systemCode'], { unique: true })
 export class AssetState {
   @PrimaryGeneratedColumn()
   id: number;
@@ -40,6 +39,9 @@ export class AssetState {
 
   @Column({ default: false })
   isDefault: boolean;
+
+  @Column({ default: false })
+  isHidden: boolean;
 
   @ManyToOne(() => Site, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'siteId' })
@@ -71,7 +73,4 @@ export class AssetState {
 
   @Column({ default: true })
   isActive: boolean;
-
-  @Column({ default: false })
-  isHidden: boolean;
 }

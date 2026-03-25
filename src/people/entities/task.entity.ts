@@ -7,7 +7,10 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   Index,
+  BeforeInsert,
+  BeforeUpdate,
 } from 'typeorm';
+import { BadRequestException } from '@nestjs/common';
 import { User } from '../../auth/entities/user.entity';
 import { Asset } from '../../asset/entities/asset.entity';
 import { Site } from '../../organization/entities/site.entity';
@@ -41,6 +44,11 @@ export enum TaskSourceType {
 @Index(['assetId', 'status'])
 @Index(['dueDate', 'status'])
 @Index(['createdBy', 'createdAt'])
+@Index(['status', 'priority', 'dueDate'])
+@Index(['maintenanceScheduleId'], {
+  unique: true,
+  where: 'maintenanceScheduleId IS NOT NULL',
+})
 export class Task {
   @PrimaryGeneratedColumn()
   id: number;
@@ -102,4 +110,62 @@ export class Task {
 
   @Column({ nullable: true, type: 'timestamp' })
   completedAt?: Date | null;
+
+  @BeforeInsert()
+  validateBeforeInsert() {
+    this.validateDates();
+    this.validateStatus();
+  }
+
+  @BeforeUpdate()
+  validateBeforeUpdate() {
+    this.validateDates();
+    this.validateStatus();
+    this.validateStatusTransitions();
+  }
+
+  private validateDates() {
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+    if (this.dueDate < sevenDaysAgo && !this.id) {
+      throw new BadRequestException(
+        'Due date cannot be more than 7 days in the past',
+      );
+    }
+
+    if (
+      this.completedAt &&
+      this.createdAt &&
+      this.completedAt < this.createdAt
+    ) {
+      throw new BadRequestException(
+        'Completion date cannot be before creation date',
+      );
+    }
+
+    if (this.completedAt && this.completedAt > new Date()) {
+      throw new BadRequestException('Completion date cannot be in the future');
+    }
+  }
+
+  private validateStatus() {
+    const completedStatuses = [
+      TaskStatus.COMPLETED,
+      TaskStatus.RESOLVED,
+      TaskStatus.CLOSED,
+    ];
+
+    if (completedStatuses.includes(this.status) && !this.completedAt) {
+      this.completedAt = new Date();
+    }
+
+    if (!completedStatuses.includes(this.status) && this.completedAt) {
+      this.completedAt = null;
+    }
+  }
+
+  private validateStatusTransitions() {
+    // no-op: enforced in TaskService
+  }
 }

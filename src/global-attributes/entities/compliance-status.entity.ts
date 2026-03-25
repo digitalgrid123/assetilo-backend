@@ -14,7 +14,7 @@ import { Organization } from '../../organization/entities/organization.entity';
 
 @Entity('compliance_statuses')
 @Index(['siteId', 'name'], { unique: true })
-@Index(['systemCode'], { unique: true })
+@Index(['siteId', 'systemCode'], { unique: true })
 export class ComplianceStatus {
   @PrimaryGeneratedColumn()
   id: number;

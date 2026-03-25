@@ -29,7 +29,6 @@ export class Organization {
   @Column({ nullable: true })
   url: string;
 
-  // Foreign key to User (creator/superadmin)
   @Column()
   createdBy: number;
 
@@ -37,7 +36,6 @@ export class Organization {
   @JoinColumn({ name: 'createdBy' })
   creator: User;
 
-  // Address fields
   @Column({ nullable: true })
   country: string;
 
@@ -53,7 +51,6 @@ export class Organization {
   @Column({ nullable: true })
   postalCode: string;
 
-  // Settings
   @Column({ default: 'assetilo.net' })
   domain: string;
 
@@ -75,11 +72,9 @@ export class Organization {
   @Column({ default: 'January' })
   financialYearStart: string;
 
-  // One organization has many sites
   @OneToMany(() => Site, (site) => site.organization, { cascade: true })
   sites: Site[];
 
-  // Many-to-many: Organization has many users (members)
   @ManyToMany(() => User, (user) => user.organizations)
   users: User[];
 

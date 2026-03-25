@@ -6,7 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, ILike } from 'typeorm';
+import { Repository, ILike, In } from 'typeorm';
 import { Location } from './entities/location.entity';
 import { ComplianceStatus } from './entities/compliance-status.entity';
 import { AssetState } from './entities/asset-state.entity';
@@ -24,6 +24,7 @@ import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
 import { CacheService } from '../cache/cache.service';
 import { Asset } from '../asset/entities/asset.entity';
+import { PermissionService } from '../shared/services/permission.service';
 
 enum AttributeType {
   LOCATION = 'LOCATION',
@@ -34,6 +35,7 @@ enum AttributeType {
   CATEGORY = 'CATEGORY',
   DEPARTMENT = 'DEPARTMENT',
 }
+const SYSTEM_CODE_MAX_RETRIES = 1000;
 
 interface CreateLocationDto {
   name: string;
@@ -176,10 +178,11 @@ export class GlobalAttributesService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
-    @InjectRepository(Asset) // <-- ADD THIS
+    @InjectRepository(Asset)
     private assetRepository: Repository<Asset>,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
     private readonly cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
   private async checkUserRole(
@@ -223,16 +226,26 @@ export class GlobalAttributesService {
       throw new BadRequestException('At least one site must be selected');
     }
 
-    for (const siteId of siteIds) {
-      const role = await this.checkUserRole(userId, siteId);
-      if (
-        role !== SiteMemberRole.SUPERADMIN &&
-        role !== SiteMemberRole.SITE_ADMIN
-      ) {
-        throw new ForbiddenException(
-          `User does not have admin access to site ${siteId}`,
-        );
-      }
+    const roleChecks = await Promise.all(
+      siteIds.map((siteId) => this.checkUserRole(userId, siteId)),
+    );
+
+    const invalidIndices = roleChecks
+      .map((role, index) => ({
+        role,
+        siteId: siteIds[index],
+      }))
+      .filter(
+        ({ role }) =>
+          role !== SiteMemberRole.SUPERADMIN &&
+          role !== SiteMemberRole.SITE_ADMIN,
+      )
+      .map(({ siteId }) => siteId);
+
+    if (invalidIndices.length > 0) {
+      throw new ForbiddenException(
+        `User does not have admin access to sites: ${invalidIndices.join(', ')}`,
+      );
     }
   }
 
@@ -297,24 +310,17 @@ export class GlobalAttributesService {
       .toUpperCase();
 
     const typePrefix = this.getAttributeTypePrefix(attributeType);
-
-    let counter = 1;
-    let systemCode = `${orgInitials}-${typePrefix}-${counter}`;
-
-    let exists = true;
     const repository = this.getRepositoryByType(attributeType);
 
-    while (exists) {
+    for (let counter = 1; counter <= SYSTEM_CODE_MAX_RETRIES; counter++) {
+      const systemCode = `${orgInitials}-${typePrefix}-${counter}`;
       const found = await repository.findOne({ where: { systemCode } });
-      exists = !!found;
-
-      if (exists) {
-        counter++;
-        systemCode = `${orgInitials}-${typePrefix}-${counter}`;
-      }
+      if (!found) return systemCode;
     }
 
-    return systemCode;
+    throw new ConflictException(
+      `Unable to generate unique system code for ${attributeType} after ${SYSTEM_CODE_MAX_RETRIES} attempts.`,
+    );
   }
 
   private getAttributeTypePrefix(type: AttributeType): string {
@@ -353,13 +359,12 @@ export class GlobalAttributesService {
     return repos[type];
   }
 
-  // ===== GET ALL ATTRIBUTES (CONSOLIDATED ENDPOINT) =====
   async getAllAttributes(
     userId: number,
     siteId: number,
     paginationDto?: PaginationDto,
   ): Promise<AllAttributesResponse> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const searchWhere = this.buildSearchWhere(paginationDto?.search);
 
@@ -375,30 +380,37 @@ export class GlobalAttributesService {
       this.locationRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
       this.complianceStatusRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
       this.healthStatusRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
       this.assetStateRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
       this.criticalityRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { level: 'ASC' },
+        take: 1000,
       }),
       this.categoryRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
       this.departmentRepository.find({
         where: { siteId, isActive: true, ...searchWhere },
         order: { createdAt: 'DESC' },
+        take: 1000,
       }),
     ]);
 
@@ -416,48 +428,54 @@ export class GlobalAttributesService {
     };
   }
 
-  // ===== LOCATIONS =====
   async createLocation(userId: number, createLocationDto: CreateLocationDto) {
     await this.validateUserAccessToSites(userId, createLocationDto.siteIds);
 
-    const createdLocations: Location[] = [];
+    const sites = await this.siteRepository.find({
+      where: { id: In(createLocationDto.siteIds) },
+      relations: ['organization'],
+    });
 
-    for (const siteId of createLocationDto.siteIds) {
-      const site = await this.siteRepository.findOne({
-        where: { id: siteId },
-        relations: ['organization'],
-      });
+    if (sites.length !== createLocationDto.siteIds.length) {
+      const foundIds = sites.map((s) => s.id);
+      const missingIds = createLocationDto.siteIds.filter(
+        (id) => !foundIds.includes(id),
+      );
+      throw new NotFoundException(`Sites not found: ${missingIds.join(', ')}`);
+    }
 
-      if (!site) {
-        throw new NotFoundException(`Site ${siteId} not found`);
-      }
+    const existingLocations = await this.locationRepository.find({
+      where: {
+        siteId: In(createLocationDto.siteIds),
+        name: createLocationDto.name,
+      },
+    });
 
-      const existing = await this.locationRepository.findOne({
-        where: { siteId, name: createLocationDto.name },
-      });
+    if (existingLocations.length > 0) {
+      const siteIds = existingLocations.map((l) => l.siteId).join(', ');
+      throw new ConflictException(
+        `Location with name "${createLocationDto.name}" already exists in sites: ${siteIds}`,
+      );
+    }
 
-      if (existing) {
-        throw new ConflictException(
-          `Location with name "${createLocationDto.name}" already exists in site ${siteId}`,
-        );
-      }
-
+    const locationPromises = sites.map(async (site) => {
       const systemCode = await this.generateSystemCode(
-        siteId,
+        site.id,
         AttributeType.LOCATION,
       );
 
-      const location = this.locationRepository.create({
+      return this.locationRepository.create({
         name: createLocationDto.name,
         systemCode,
-        siteId,
+        siteId: site.id,
         organizationId: site.organizationId,
         createdBy: userId,
       });
+    });
 
-      await this.locationRepository.save(location);
-      createdLocations.push(location);
-    }
+    const locationsToSave = await Promise.all(locationPromises);
+    const createdLocations =
+      await this.locationRepository.save(locationsToSave);
 
     return {
       message: `Location created successfully in ${createdLocations.length} site(s)`,
@@ -470,7 +488,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -515,8 +533,7 @@ export class GlobalAttributesService {
     locationId: number,
     updateLocationDto: UpdateLocationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -552,8 +569,7 @@ export class GlobalAttributesService {
   }
 
   async deleteLocation(userId: number, siteId: number, locationId: number) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -570,7 +586,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Location not found');
     }
 
-    // Check if any assets reference this location
     const assetCount = await this.assetRepository.count({
       where: { locationId },
     });
@@ -644,7 +659,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -690,8 +705,7 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateComplianceStatusDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -738,8 +752,7 @@ export class GlobalAttributesService {
     siteId: number,
     statusId: number,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -756,7 +769,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Compliance status not found');
     }
 
-    // Check if any assets reference this compliance status
     const assetCount = await this.assetRepository.count({
       where: { complianceStatusId: statusId },
     });
@@ -829,7 +841,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -875,8 +887,7 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateHealthStatusDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -917,8 +928,7 @@ export class GlobalAttributesService {
   }
 
   async deleteHealthStatus(userId: number, siteId: number, statusId: number) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -935,7 +945,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Health status not found');
     }
 
-    // Check if any assets reference this health status
     const assetCount = await this.assetRepository.count({
       where: { healthStatusId: statusId },
     });
@@ -1005,7 +1014,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -1050,8 +1059,7 @@ export class GlobalAttributesService {
     stateId: number,
     updateDto: UpdateAssetStateDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1092,8 +1100,7 @@ export class GlobalAttributesService {
   }
 
   async deleteAssetState(userId: number, siteId: number, stateId: number) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1112,7 +1119,6 @@ export class GlobalAttributesService {
       throw new ForbiddenException('Default asset states cannot be deleted');
     }
 
-    // Check if any assets reference this asset state
     const assetCount = await this.assetRepository.count({
       where: { assetStateId: stateId },
     });
@@ -1214,7 +1220,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -1260,8 +1266,7 @@ export class GlobalAttributesService {
     criticalityId: number,
     updateDto: UpdateCriticalityDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1304,8 +1309,7 @@ export class GlobalAttributesService {
     siteId: number,
     criticalityId: number,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1320,7 +1324,6 @@ export class GlobalAttributesService {
 
     if (!criticality) throw new NotFoundException('Criticality not found');
 
-    // Check if any assets reference this criticality
     const assetCount = await this.assetRepository.count({
       where: { criticalityId },
     });
@@ -1389,7 +1392,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -1434,8 +1437,7 @@ export class GlobalAttributesService {
     categoryId: number,
     updateDto: UpdateCategoryDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1472,8 +1474,7 @@ export class GlobalAttributesService {
   }
 
   async deleteCategory(userId: number, siteId: number, categoryId: number) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1488,7 +1489,6 @@ export class GlobalAttributesService {
 
     if (!category) throw new NotFoundException('Category not found');
 
-    // Check if any assets reference this category
     const assetCount = await this.assetRepository.count({
       where: { categoryId },
     });
@@ -1557,7 +1557,7 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -1602,8 +1602,7 @@ export class GlobalAttributesService {
     departmentId: number,
     updateDto: UpdateDepartmentDto,
   ) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1640,8 +1639,7 @@ export class GlobalAttributesService {
   }
 
   async deleteDepartment(userId: number, siteId: number, departmentId: number) {
-    await this.checkUserRole(userId, siteId);
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role !== SiteMemberRole.SUPERADMIN &&
@@ -1656,7 +1654,6 @@ export class GlobalAttributesService {
 
     if (!department) throw new NotFoundException('Department not found');
 
-    // Check if any assets reference this department
     const assetCount = await this.assetRepository.count({
       where: { departmentId },
     });

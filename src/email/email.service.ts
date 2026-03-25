@@ -1,41 +1,99 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
 import { SiteMemberRole } from '../organization/entities/site-member.entity';
 import { Site } from '../organization/entities/site.entity';
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 @Injectable()
-export class EmailService {
-  private transporter: Transporter;
+export class EmailService implements OnModuleInit {
+  private readonly logger = new Logger(EmailService.name);
+  private transporter: Transporter | null = null;
 
-  constructor() {
+  async onModuleInit(): Promise<void> {
+    const host = process.env.SMTP_HOST;
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASSWORD;
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    if (!host || !user || !pass) {
+      const errorMsg =
+        '⚠️ SMTP configuration incomplete (SMTP_HOST / SMTP_USER / SMTP_PASSWORD). ' +
+        'Email sending is disabled.';
+
+      if (isProduction) {
+        this.logger.error(
+          '❌ CRITICAL: Email service required in production but not configured',
+        );
+        throw new Error(
+          'Email service misconfigured. Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD in production.',
+        );
+      }
+
+      this.logger.warn(errorMsg);
+      return;
+    }
+
     this.transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: parseInt(process.env.SMTP_PORT || '587'),
+      host,
+      port: parseInt(process.env.SMTP_PORT || '587', 10),
       secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASSWORD,
-      },
+      auth: { user, pass },
+      connectionTimeout: 5000,
+      socketTimeout: 5000,
     });
-  }
-
-  async sendVerificationCode(email: string, code: string) {
-    const htmlTemplate = this.getVerificationEmailTemplate(code);
-
-    const mailOptions = {
-      from: `"Assetilo" <${process.env.SMTP_USER}>`,
-      to: email,
-      subject: 'Your Verification Code',
-      html: htmlTemplate,
-    };
 
     try {
-      await this.transporter.sendMail(mailOptions);
+      await this.transporter.verify();
+      this.logger.log('SMTP connection verified successfully');
+    } catch (err) {
+      const errorMsg =
+        `⚠️ SMTP connection verification failed: ${(err as Error).message}. ` +
+        'Check SMTP credentials and host.';
+
+      if (isProduction) {
+        this.logger.error('❌ CRITICAL: ' + errorMsg);
+        throw new Error('SMTP verification failed', { cause: err });
+      }
+
+      this.logger.warn(errorMsg);
+    }
+  }
+
+  private ensureTransporter(): Transporter {
+    if (!this.transporter) {
+      throw new Error(
+        'Email service is not configured. ' +
+          'Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD environment variables.',
+      );
+    }
+    return this.transporter;
+  }
+
+  async sendVerificationCode(
+    email: string,
+    code: string,
+  ): Promise<{ success: boolean }> {
+    const transport = this.ensureTransporter();
+    try {
+      await transport.sendMail({
+        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+        to: email,
+        subject: 'Your Verification Code',
+        html: this.getVerificationEmailTemplate(code),
+      });
       return { success: true };
     } catch (error) {
-      console.error('Error sending email:', error);
-      throw new Error('Failed to send verification email');
+      this.logger.error('Error sending verification email:', error);
+      throw new Error('Failed to send verification email', { cause: error });
     }
   }
 
@@ -45,28 +103,25 @@ export class EmailService {
     role: SiteMemberRole,
     invitationToken: string,
     inviterName?: string,
-  ) {
-    const htmlTemplate = this.getSiteInvitationTemplate(
-      email,
-      site,
-      role,
-      invitationToken,
-      inviterName,
-    );
-
-    const mailOptions = {
-      from: `"Assetilo" <${process.env.SMTP_USER}>`,
-      to: email,
-      subject: `Invitation to join ${site.name}`,
-      html: htmlTemplate,
-    };
-
+  ): Promise<{ success: boolean }> {
+    const transport = this.ensureTransporter();
     try {
-      await this.transporter.sendMail(mailOptions);
+      await transport.sendMail({
+        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+        to: email,
+        subject: `Invitation to join ${escapeHtml(site.name)}`,
+        html: this.getSiteInvitationTemplate(
+          email,
+          site,
+          role,
+          invitationToken,
+          inviterName,
+        ),
+      });
       return { success: true };
     } catch (error) {
-      console.error('Error sending invitation email:', error);
-      throw new Error('Failed to send invitation email');
+      this.logger.error('Error sending invitation email:', error);
+      throw new Error('Failed to send invitation email', { cause: error });
     }
   }
 
@@ -75,31 +130,31 @@ export class EmailService {
     userEmail: string,
     siteName: string,
     userName?: string,
-  ) {
-    const htmlTemplate = this.getInvitationRejectionTemplate(
-      userEmail,
-      siteName,
-      userName,
-    );
-
-    const mailOptions = {
-      from: `"Assetilo" <${process.env.SMTP_USER}>`,
-      to: inviterEmail,
-      subject: `Invitation rejected for ${siteName}`,
-      html: htmlTemplate,
-    };
-
+  ): Promise<{ success: boolean }> {
+    const transport = this.ensureTransporter();
     try {
-      await this.transporter.sendMail(mailOptions);
+      await transport.sendMail({
+        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+        to: inviterEmail,
+        subject: `Invitation rejected for ${escapeHtml(siteName)}`,
+        html: this.getInvitationRejectionTemplate(
+          userEmail,
+          siteName,
+          userName,
+        ),
+      });
       return { success: true };
     } catch (error) {
-      console.error('Error sending rejection notification email:', error);
-      throw new Error('Failed to send rejection notification');
+      this.logger.error('Error sending rejection notification email:', error);
+      throw new Error('Failed to send rejection notification', {
+        cause: error,
+      });
     }
   }
 
   private getVerificationEmailTemplate(code: string): string {
     const loginUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/login`;
+    const safeCode = escapeHtml(code);
 
     return `
 <!DOCTYPE html>
@@ -120,19 +175,15 @@ export class EmailService {
               <span style="font-weight: 600; font-size: 18px; color: #000; vertical-align: middle;">Assetilo</span>
             </td>
           </tr>
-          
           <tr>
             <td style="padding: 0 40px 40px 40px;">
               <h1 style="margin: 0 0 30px 0; color: #000; font-size: 28px; font-weight: 700; line-height: 1.3;">Your login code for Assetilo</h1>
-              
               <a href="${loginUrl}" style="display: inline-block; background-color: #5b6ef5; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 6px; font-size: 15px; font-weight: 500; margin-bottom: 30px;">Login to Assetilo</a>
-              
               <p style="margin: 30px 0 20px 0; color: #666; font-size: 14px; line-height: 1.6;">
                 This link and code will only be valid for the next 5 minutes. If the link does not work, you can use the login verification code directly:
               </p>
-              
               <div style="background-color: #f5f5f5; border-radius: 6px; padding: 16px 20px; margin: 20px 0 30px 0; display: inline-block;">
-                <p style="margin: 0; color: #000; font-size: 18px; font-weight: 600; letter-spacing: 3px; font-family: 'Courier New', monospace;">${code}</p>
+                <p style="margin: 0; color: #000; font-size: 18px; font-weight: 600; letter-spacing: 3px; font-family: 'Courier New', monospace;">${safeCode}</p>
               </div>
             </td>
           </tr>
@@ -141,8 +192,7 @@ export class EmailService {
     </tr>
   </table>
 </body>
-</html>
-    `;
+</html>`;
   }
 
   private getSiteInvitationTemplate(
@@ -152,11 +202,12 @@ export class EmailService {
     invitationToken: string,
     inviterName?: string,
   ): string {
-    const inviterText = inviterName
-      ? `${inviterName} invited you`
+    const safeSiteName = escapeHtml(site.name);
+    const safeInviterName = inviterName ? escapeHtml(inviterName) : null;
+    const inviterText = safeInviterName
+      ? `${safeInviterName} invited you`
       : 'You have been invited';
-
-    const invitationUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/invite/${invitationToken}/accept`;
+    const invitationUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/invite/${encodeURIComponent(invitationToken)}/accept`;
 
     return `
 <!DOCTYPE html>
@@ -177,17 +228,14 @@ export class EmailService {
               <span style="font-weight: 600; font-size: 18px; color: #000; vertical-align: middle;">Assetilo</span>
             </td>
           </tr>
-          
           <tr>
             <td style="padding: 0 40px 40px 40px;">
               <h1 style="margin: 0 0 24px 0; color: #000; font-size: 20px; font-weight: 600; line-height: 1.4; font-family: 'Courier New', monospace;">
-                ${inviterText} to join ${site.name} on Assetilo
+                ${inviterText} to join ${safeSiteName} on Assetilo
               </h1>
-              
               <p style="margin: 0 0 30px 0; color: #666; font-size: 15px; line-height: 1.6;">
                 Use Assetilo to manage assets, track maintenance, and streamline operations across your team.
               </p>
-              
               <table cellpadding="0" cellspacing="0">
                 <tr>
                   <td>
@@ -197,7 +245,6 @@ export class EmailService {
               </table>
             </td>
           </tr>
-          
           <tr>
             <td style="padding: 30px 40px; text-align: left;">
               <p style="margin: 0; color: #999; font-size: 13px;">Assetilo</p>
@@ -208,8 +255,7 @@ export class EmailService {
     </tr>
   </table>
 </body>
-</html>
-    `;
+</html>`;
   }
 
   private getInvitationRejectionTemplate(
@@ -217,7 +263,8 @@ export class EmailService {
     siteName: string,
     userName?: string,
   ): string {
-    const userDisplay = userName || userEmail;
+    const userDisplay = escapeHtml(userName || userEmail);
+    const safeSiteName = escapeHtml(siteName);
 
     return `
 <!DOCTYPE html>
@@ -238,29 +285,24 @@ export class EmailService {
               <span style="font-weight: 600; font-size: 18px; color: #000; vertical-align: middle;">Assetilo</span>
             </td>
           </tr>
-          
           <tr>
             <td style="padding: 0 40px 40px 40px;">
               <h1 style="margin: 0 0 24px 0; color: #d32f2f; font-size: 20px; font-weight: 600; line-height: 1.4;">
                 Invitation Rejected
               </h1>
-              
               <p style="margin: 0 0 20px 0; color: #333; font-size: 15px; line-height: 1.6;">
-                <strong>${userDisplay}</strong> has declined the invitation to join <strong>${siteName}</strong> on Assetilo.
+                <strong>${userDisplay}</strong> has declined the invitation to join <strong>${safeSiteName}</strong> on Assetilo.
               </p>
-              
               <div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 16px 20px; margin: 20px 0 30px 0;">
                 <p style="margin: 0; color: #856404; font-size: 14px; line-height: 1.6;">
                   You can resend an invitation at any time if you'd like to invite them again.
                 </p>
               </div>
-
               <p style="margin: 0 0 20px 0; color: #666; font-size: 13px; line-height: 1.6;">
                 If you believe this is a mistake or would like more information, you can invite them again through your Assetilo dashboard.
               </p>
             </td>
           </tr>
-          
           <tr>
             <td style="padding: 30px 40px; text-align: left; border-top: 1px solid #eee;">
               <p style="margin: 0; color: #999; font-size: 12px;">Assetilo</p>
@@ -271,7 +313,6 @@ export class EmailService {
     </tr>
   </table>
 </body>
-</html>
-    `;
+</html>`;
   }
 }

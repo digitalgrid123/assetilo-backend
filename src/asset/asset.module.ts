@@ -20,6 +20,7 @@ import { HealthStatus } from '../global-attributes/entities/health-status.entity
 import { AssetIssue } from './entities/asset-issue.entity';
 import { CacheModule } from '../cache/cache.module';
 import { InsightModule } from '../insight/insight.module';
+import { SharedModule } from '../shared/shared.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { InsightModule } from '../insight/insight.module';
     ]),
     InsightModule,
     CacheModule,
+    SharedModule,
   ],
   controllers: [AssetController],
   providers: [AssetService],

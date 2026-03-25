@@ -14,7 +14,6 @@ import {
 } from '../../organization/entities/site-member.entity';
 import { Site } from '../../organization/entities/site.entity';
 
-// Type definition for authenticated request
 interface AuthenticatedRequest {
   user: {
     sub?: number;
@@ -97,7 +96,6 @@ export class PeoplePermissionsGuard implements CanActivate {
       throw new ForbiddenException('Invalid user or site');
     }
 
-    // Check if user is organization owner (SUPERADMIN)
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
       relations: ['organization'],
@@ -127,10 +125,8 @@ export class PeoplePermissionsGuard implements CanActivate {
       userRole = member.role;
     }
 
-    // Get permissions for user's role
     const userPermissions = ROLE_PERMISSIONS[userRole] || [];
 
-    // Check if user has all required permissions
     const hasPermission = requiredPermissions.every((permission) =>
       userPermissions.includes(permission),
     );
@@ -141,7 +137,6 @@ export class PeoplePermissionsGuard implements CanActivate {
       );
     }
 
-    // Store user role in request for further use
     request.userRole = userRole;
 
     return true;

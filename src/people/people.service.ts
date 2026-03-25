@@ -33,8 +33,8 @@ import {
   UpdatePersonNoteDto,
 } from './dto/person-note.dto';
 import { CacheService } from '../cache/cache.service';
+import { PermissionService } from '../shared/services/permission.service';
 
-// ✅ Cache key constants
 const PEOPLE_CACHE_KEYS = {
   PEOPLE_LIST: (
     siteId: number,
@@ -97,9 +97,9 @@ export class PeopleService {
     @InjectRepository(Department)
     private departmentRepository: Repository<Department>,
     private cacheService: CacheService,
+    private permissionService: PermissionService,
   ) {}
 
-  // ✅ OPTIMIZED: Invalidate person caches
   private async invalidatePersonCaches(
     siteId: number,
     personId: number,
@@ -120,40 +120,8 @@ export class PeopleService {
     return createHash('md5').update(filterStr).digest('hex');
   }
 
-  private async checkUserRole(
-    userId: number,
-    siteId: number,
-  ): Promise<SiteMemberRole> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) {
-      throw new NotFoundException('Site not found');
-    }
-
-    if (site.organization.createdBy === userId) {
-      return SiteMemberRole.SUPERADMIN;
-    }
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-    });
-
-    if (!member) {
-      throw new ForbiddenException('User is not a member of this site');
-    }
-
-    return member.role;
-  }
-
   private async canRead(userId: number, siteId: number): Promise<boolean> {
-    await this.checkUserRole(userId, siteId);
+    await this.permissionService.checkUserRole(userId, siteId);
     return true;
   }
 
@@ -162,7 +130,7 @@ export class PeopleService {
     siteId: number,
     taskId: number,
   ): Promise<boolean> {
-    const role = await this.checkUserRole(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
       role === SiteMemberRole.SUPERADMIN ||
@@ -235,7 +203,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateFilterHash({
       search: filterDto.search,
       sortBy: filterDto.sortBy,
@@ -291,62 +258,68 @@ export class PeopleService {
       .take(validLimit)
       .getManyAndCount();
 
-    const summaries: PersonSummaryDto[] = [];
+    const userIds = members
+      .map((member) => member.userId)
+      .filter((id): id is number => typeof id === 'number');
 
-    for (const member of members) {
+    const [assetCountsMap, taskCountsMap, lastActivityEntries] =
+      await Promise.all([
+        this.getAssetCountsForUsers(siteId, userIds),
+        this.getTaskCountsForUsers(siteId, userIds),
+        Promise.all(
+          userIds.map(
+            async (memberUserId) =>
+              [
+                memberUserId,
+                await this.getPersonLastActivity(memberUserId, siteId),
+              ] as const,
+          ),
+        ),
+      ]);
+
+    const lastActivityMap = new Map<number, Date | null>(lastActivityEntries);
+
+    const summaries: PersonSummaryDto[] = members.map((member) => {
       const memberUserId = member.userId;
 
-      let assignedCount = 0;
-      let maintainedCount = 0;
-      let openTaskCount = 0;
-      let overdueTaskCount = 0;
-      let lastActivity: Date | null = null;
+      const assetCounts =
+        typeof memberUserId === 'number'
+          ? (assetCountsMap.get(memberUserId) ?? {
+              assigned: 0,
+              maintained: 0,
+            })
+          : { assigned: 0, maintained: 0 };
 
-      if (typeof memberUserId === 'number') {
-        [assignedCount, maintainedCount, openTaskCount, overdueTaskCount] =
-          await Promise.all([
-            this.assetRepository.count({
-              where: { assignedToId: memberUserId, siteId },
-            }),
-            this.assetRepository.count({
-              where: { maintainedById: memberUserId, siteId },
-            }),
-            this.taskRepository.count({
-              where: {
-                assignedToId: memberUserId,
-                siteId,
-                status: In([TaskStatus.SCHEDULED, TaskStatus.IN_PROGRESS]),
-              },
-            }),
-            this.taskRepository.count({
-              where: {
-                assignedToId: memberUserId,
-                siteId,
-                status: TaskStatus.OVERDUE,
-              },
-            }),
-          ]);
+      const taskCounts =
+        typeof memberUserId === 'number'
+          ? (taskCountsMap.get(memberUserId) ?? {
+              open: 0,
+              overdue: 0,
+            })
+          : { open: 0, overdue: 0 };
 
-        lastActivity = await this.getPersonLastActivity(memberUserId, siteId);
-      }
+      const lastActivity =
+        typeof memberUserId === 'number'
+          ? (lastActivityMap.get(memberUserId) ?? null)
+          : null;
 
       const userName = member.user?.name || 'Unknown';
       const userEmail = member.user?.email || '';
       const deptName = member.department?.name || 'Unassigned';
 
-      summaries.push({
+      return {
         id: memberUserId ?? 0,
         name: userName,
         email: userEmail,
         role: member.role,
         department: deptName,
-        assetAssignedCount: assignedCount,
-        maintainedAssetCount: maintainedCount,
-        openTaskCount: openTaskCount,
-        overdueTaskCount: overdueTaskCount,
-        lastActivity: lastActivity,
-      });
-    }
+        assetAssignedCount: assetCounts.assigned,
+        maintainedAssetCount: assetCounts.maintained,
+        openTaskCount: taskCounts.open,
+        overdueTaskCount: taskCounts.overdue,
+        lastActivity,
+      };
+    });
 
     if (filterDto.sortBy === 'lastActive') {
       summaries.sort((a, b) => {
@@ -371,10 +344,105 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
+  }
+
+  private async getAssetCountsForUsers(
+    siteId: number,
+    userIds: number[],
+  ): Promise<Map<number, { assigned: number; maintained: number }>> {
+    if (userIds.length === 0) {
+      return new Map();
+    }
+
+    const assignedRows = await this.assetRepository
+      .createQueryBuilder('asset')
+      .select('asset.assignedToId', 'userId')
+      .addSelect('COUNT(asset.id)', 'cnt')
+      .where('asset.siteId = :siteId', { siteId })
+      .andWhere('asset.isActive = :isActive', { isActive: true })
+      .andWhere('asset.assignedToId IN (:...userIds)', { userIds })
+      .groupBy('asset.assignedToId')
+      .getRawMany<{ userId: number; cnt: string }>();
+
+    const maintainedRows = await this.assetRepository
+      .createQueryBuilder('asset')
+      .select('asset.maintainedById', 'userId')
+      .addSelect('COUNT(asset.id)', 'cnt')
+      .where('asset.siteId = :siteId', { siteId })
+      .andWhere('asset.isActive = :isActive', { isActive: true })
+      .andWhere('asset.maintainedById IN (:...userIds)', { userIds })
+      .groupBy('asset.maintainedById')
+      .getRawMany<{ userId: number; cnt: string }>();
+
+    const map = new Map<number, { assigned: number; maintained: number }>();
+
+    for (const row of assignedRows) {
+      const userId = Number(row.userId);
+      const existing = map.get(userId) ?? { assigned: 0, maintained: 0 };
+      existing.assigned += parseInt(row.cnt, 10);
+      map.set(userId, existing);
+    }
+
+    for (const row of maintainedRows) {
+      const userId = Number(row.userId);
+      const existing = map.get(userId) ?? { assigned: 0, maintained: 0 };
+      existing.maintained += parseInt(row.cnt, 10);
+      map.set(userId, existing);
+    }
+
+    return map;
+  }
+
+  private async getTaskCountsForUsers(
+    siteId: number,
+    userIds: number[],
+  ): Promise<Map<number, { open: number; overdue: number }>> {
+    if (userIds.length === 0) {
+      return new Map();
+    }
+
+    const openRows = await this.taskRepository
+      .createQueryBuilder('task')
+      .select('task.assignedToId', 'userId')
+      .addSelect('COUNT(task.id)', 'cnt')
+      .where('task.siteId = :siteId', { siteId })
+      .andWhere('task.assignedToId IN (:...userIds)', { userIds })
+      .andWhere('task.status IN (:...statuses)', {
+        statuses: [TaskStatus.SCHEDULED, TaskStatus.IN_PROGRESS],
+      })
+      .groupBy('task.assignedToId')
+      .getRawMany<{ userId: number; cnt: string }>();
+
+    const overdueRows = await this.taskRepository
+      .createQueryBuilder('task')
+      .select('task.assignedToId', 'userId')
+      .addSelect('COUNT(task.id)', 'cnt')
+      .where('task.siteId = :siteId', { siteId })
+      .andWhere('task.assignedToId IN (:...userIds)', { userIds })
+      .andWhere('task.status = :status', { status: TaskStatus.OVERDUE })
+      .groupBy('task.assignedToId')
+      .getRawMany<{ userId: number; cnt: string }>();
+
+    const map = new Map<number, { open: number; overdue: number }>();
+
+    for (const row of openRows) {
+      const userId = Number(row.userId);
+      const existing = map.get(userId) ?? { open: 0, overdue: 0 };
+      existing.open += parseInt(row.cnt, 10);
+      map.set(userId, existing);
+    }
+
+    for (const row of overdueRows) {
+      const userId = Number(row.userId);
+      const existing = map.get(userId) ?? { open: 0, overdue: 0 };
+      existing.overdue += parseInt(row.cnt, 10);
+      map.set(userId, existing);
+    }
+
+    return map;
   }
 
   private async getPersonLastFiveActivities(
@@ -490,7 +558,6 @@ export class PeopleService {
   > {
     await this.canRead(userId, siteId);
 
-    // ✅ OPTIMIZED: Check cache first
     const cacheKey = PEOPLE_CACHE_KEYS.PERSON_DETAILS(siteId, personId);
     const cached = await this.cacheService.get<
       PersonDetailsDto & {
@@ -585,7 +652,6 @@ export class PeopleService {
       lastActivities: lastActivities,
     };
 
-    // ✅ Cache for 10 minutes
     await this.cacheService.set(cacheKey, response, 600);
 
     return response;
@@ -619,7 +685,6 @@ export class PeopleService {
       throw new BadRequestException('Page must be greater than 0');
     }
 
-    // Parse fields if provided
     const selectedFields = fields
       ? fields.split(',').map((f) => f.trim().toLowerCase())
       : null;
@@ -645,7 +710,6 @@ export class PeopleService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     query = query.orderBy('asset.createdAt', 'DESC');
 
     let assets: Asset[];
@@ -656,7 +720,6 @@ export class PeopleService {
       const validLimit = Math.min(limit || 10, 100);
       const skip = (currentPage - 1) * validLimit;
 
-      // ✅ OPTIMIZED: Check cache
       const searchHash = search
         ? createHash('md5').update(search).digest('hex')
         : 'none';
@@ -700,13 +763,11 @@ export class PeopleService {
         },
       };
 
-      // ✅ Cache for 5 minutes
       await this.cacheService.set(cacheKey, response, 300);
 
       return response;
     }
 
-    // Return all assets without pagination
     assets = await query.getMany();
 
     return {
@@ -749,7 +810,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with filter hash
     const filterHash = this.generateFilterHash({
       status: filterDto.status,
       priority: filterDto.priority,
@@ -805,7 +865,6 @@ export class PeopleService {
       });
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first (secondary sort by dueDate ASC for priority)
     const [tasks, total] = await query
       .orderBy('task.createdAt', 'DESC')
       .addOrderBy('task.dueDate', 'ASC')
@@ -828,7 +887,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -879,7 +937,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, createTaskDto.assignedToId);
 
     return savedTask;
@@ -915,7 +972,6 @@ export class PeopleService {
         userId,
       );
 
-      // ✅ Invalidate person caches
       await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
@@ -955,7 +1011,6 @@ export class PeopleService {
         userId,
       );
 
-      // ✅ Invalidate person caches
       await this.invalidatePersonCaches(siteId, task.assignedToId);
     }
 
@@ -977,7 +1032,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Check cache
     const cacheKey = `people:${personId}:activity:${siteId}:${page}:${validLimit}`;
 
     const cached = await this.cacheService.get<{
@@ -1005,7 +1059,6 @@ export class PeopleService {
       .where('log.userId = :personId', { personId })
       .andWhere('log.siteId = :siteId', { siteId });
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [logs, total] = await query
       .orderBy('log.createdAt', 'DESC')
       .skip(skip)
@@ -1027,7 +1080,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1049,7 +1101,6 @@ export class PeopleService {
 
     const validLimit = Math.min(limit || 10, 100);
 
-    // ✅ OPTIMIZED: Generate cache key with search hash
     const searchHash = search
       ? createHash('md5').update(search).digest('hex')
       : 'none';
@@ -1086,7 +1137,6 @@ export class PeopleService {
       );
     }
 
-    // ✅ ORDER BY createdAt DESC to show latest first
     const [notes, total] = await query
       .orderBy('note.createdAt', 'DESC')
       .skip(skip)
@@ -1108,7 +1158,6 @@ export class PeopleService {
       },
     };
 
-    // ✅ Cache for 5 minutes
     await this.cacheService.set(cacheKey, response, 300);
 
     return response;
@@ -1141,7 +1190,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, personId);
 
     return savedNote;
@@ -1176,7 +1224,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, note.userId);
 
     return updatedNote;
@@ -1205,7 +1252,6 @@ export class PeopleService {
       userId,
     );
 
-    // ✅ Invalidate person caches
     await this.invalidatePersonCaches(siteId, note.userId);
   }
 

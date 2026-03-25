@@ -30,12 +30,10 @@ export interface SiteUtilization {
   siteId: number;
   siteName: string;
 
-  // Gross Utilization (Finance metric)
   grossUtilizationPercentage: number;
   totalAssets: number;
   inUseAssets: number;
 
-  // Net Utilization (Operations metric)
   netUtilizationPercentage: number;
   workingAssets: number;
 }

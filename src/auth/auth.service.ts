@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   BadRequestException,
   ConflictException,
@@ -7,6 +8,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
+import { timingSafeEqual } from 'crypto';
+import { randomBytes } from 'crypto';
 import { CookieOptions, Response } from 'express';
 import { User } from './entities/user.entity';
 import { OAuth2Client } from 'google-auth-library';
@@ -19,22 +22,22 @@ import {
 } from '../organization/entities/site-member.entity';
 import { Organization } from '../organization/entities/organization.entity';
 import { CacheService } from '../cache/cache.service';
+import { CACHE_TTL } from '../shared/constants/app.constant';
 
 interface JwtPayload {
-  sub: number;
+  id: number;
   email: string;
   iat?: number;
   exp?: number;
 }
 
 interface RefreshTokenPayload {
-  sub: number;
+  id: number;
   type: 'refresh';
   iat?: number;
   exp?: number;
 }
 
-// Cache key constants
 const CACHE_KEYS = {
   USER_ORGS: (userId: number) => `user:${userId}:organizations`,
   USER: (userId: number) => `user:${userId}`,
@@ -42,12 +45,17 @@ const CACHE_KEYS = {
   USER_GOOGLE: (googleId: string) => `user:google:${googleId}`,
   USER_ORG_CHECK: (userId: number, orgId: number) =>
     `user:${userId}:org:${orgId}`,
-  ORGANIZATION_SLUG: (slug: string) => `org:slug:${slug}`,
+  JWT_SESSION: (userId: number) => `jwt:session:user:${userId}`,
 };
+
+const CODE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const CODE_LENGTH = 10;
+const CODE_EXPIRY_MINUTES = 15;
 
 @Injectable()
 export class AuthService {
   private googleClient: OAuth2Client;
+  private readonly logger = new Logger(AuthService.name);
 
   constructor(
     @InjectRepository(User)
@@ -68,21 +76,17 @@ export class AuthService {
     );
   }
 
-  // ✅ FIXED: Centralized cookie options helper
   private getCookieOptions(): CookieOptions {
     const isProduction = process.env.NODE_ENV === 'production';
-
     const options: CookieOptions = {
       httpOnly: true,
       secure: isProduction,
       sameSite: isProduction ? 'none' : 'lax',
       path: '/',
     };
-
     if (isProduction) {
       options.domain = '.assetilo.com';
     }
-
     return options;
   }
 
@@ -92,76 +96,97 @@ export class AuthService {
     refreshToken: string,
     onboardingCompleted?: boolean,
     isWelcomeCompleted?: boolean,
-  ) {
-    // ✅ FIXED: Use consistent cookie options
+  ): void {
     const cookieOptions = this.getCookieOptions();
-
-    console.log('[COOKIE] Setting auth cookies', {
-      environment: process.env.NODE_ENV,
-      cookieOptions,
-      timestamp: new Date().toISOString(),
-    });
-
     res.cookie('accessToken', accessToken, {
       ...cookieOptions,
-      maxAge: 15 * 60 * 1000, // 15 minutes
+      maxAge: 15 * 60 * 1000,
     });
-
     res.cookie('refreshToken', refreshToken, {
       ...cookieOptions,
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      maxAge: 7 * 24 * 60 * 60 * 1000,
     });
-
     if (onboardingCompleted !== undefined) {
       res.cookie('_onboarding_complete', String(onboardingCompleted), {
         ...cookieOptions,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        maxAge: 7 * 24 * 60 * 60 * 1000,
       });
     }
-
     if (isWelcomeCompleted !== undefined) {
       res.cookie('_welcome_complete', String(isWelcomeCompleted), {
         ...cookieOptions,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        maxAge: 7 * 24 * 60 * 60 * 1000,
       });
     }
   }
 
-  private clearAuthCookie(res: Response) {
-    // ✅ FIXED: Use consistent cookie options for clearing
+  private clearAuthCookie(res: Response): void {
     const cookieOptions = this.getCookieOptions();
-
-    console.log('[COOKIE] Clearing auth cookies', {
-      environment: process.env.NODE_ENV,
-      cookieOptions,
-    });
-
     res.clearCookie('accessToken', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
     res.clearCookie('_onboarding_complete', cookieOptions);
     res.clearCookie('_welcome_complete', cookieOptions);
   }
 
-  private generateTokens(user: User) {
-    const accessTokenPayload: JwtPayload = {
-      sub: user.id,
-      email: user.email,
-    };
+  private generateTokens(user: User): {
+    accessToken: string;
+    refreshToken: string;
+  } {
+    const accessToken = this.jwtService.sign(
+      { id: user.id, email: user.email } satisfies Omit<
+        JwtPayload,
+        'iat' | 'exp'
+      >,
+      { expiresIn: '15m' },
+    );
 
-    const accessToken = this.jwtService.sign(accessTokenPayload, {
-      expiresIn: '15m',
-    });
-
-    const refreshTokenPayload: RefreshTokenPayload = {
-      sub: user.id,
-      type: 'refresh',
-    };
-
-    const refreshToken = this.jwtService.sign(refreshTokenPayload, {
-      expiresIn: '7d',
-    });
+    const refreshToken = this.jwtService.sign(
+      { id: user.id, type: 'refresh' } satisfies Omit<
+        RefreshTokenPayload,
+        'iat' | 'exp'
+      >,
+      { expiresIn: '7d' },
+    );
 
     return { accessToken, refreshToken };
+  }
+
+  generateVerificationCode(): string {
+    const bytes = randomBytes(CODE_LENGTH);
+    const chars: string[] = [];
+    for (let i = 0; i < CODE_LENGTH; i++) {
+      chars.push(CODE_CHARS[bytes[i] % CODE_CHARS.length]);
+    }
+    return chars.join('');
+  }
+
+  private async findUserForAuth(
+    email: string,
+    needsOrganizations = false,
+    skipCache = false,
+  ): Promise<User | null> {
+    if (!skipCache) {
+      const cacheKey = CACHE_KEYS.USER_EMAIL(email);
+      const cached = await this.cacheService.get<User>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { email },
+      ...(needsOrganizations ? { relations: ['organizations'] } : {}),
+    });
+
+    if (user && !skipCache && !user.verificationCode) {
+      await this.cacheService.set(
+        CACHE_KEYS.USER_EMAIL(email),
+        user,
+        CACHE_TTL.MEDIUM,
+      );
+    }
+
+    return user;
   }
 
   private async isUserPartOfOrganization(
@@ -169,11 +194,8 @@ export class AuthService {
     organizationId: number,
   ): Promise<boolean> {
     const cacheKey = CACHE_KEYS.USER_ORG_CHECK(userId, organizationId);
-
     const cached = await this.cacheService.get<boolean>(cacheKey);
-    if (cached !== null) {
-      return cached;
-    }
+    if (cached !== null) return cached;
 
     const count = await this.userRepository
       .createQueryBuilder('user')
@@ -183,29 +205,21 @@ export class AuthService {
       .getCount();
 
     const result = count > 0;
-
-    await this.cacheService.set(cacheKey, result, 300);
-
+    await this.cacheService.set(cacheKey, result, CACHE_TTL.SHORT);
     return result;
   }
 
   private async getUserOrganizations(userId: number): Promise<Organization[]> {
     const cacheKey = CACHE_KEYS.USER_ORGS(userId);
-
     const cached = await this.cacheService.get<Organization[]>(cacheKey);
-    if (cached) {
-      return cached;
-    }
+    if (cached) return cached;
 
     const orgMap = new Map<number, Organization>();
 
     const createdOrgs = await this.organizationRepository.find({
       where: { createdBy: userId },
     });
-
-    createdOrgs.forEach((org) => {
-      orgMap.set(org.id, org);
-    });
+    createdOrgs.forEach((org) => orgMap.set(org.id, org));
 
     const siteMembers = await this.siteMemberRepository
       .createQueryBuilder('member')
@@ -223,69 +237,63 @@ export class AuthService {
     });
 
     const organizations = Array.from(orgMap.values());
-
     await this.cacheService.set(cacheKey, organizations, 600);
-
     return organizations;
-  }
-
-  private async findUserForAuth(
-    email: string,
-    needsOrganizations = false,
-  ): Promise<User | null> {
-    const cacheKey = CACHE_KEYS.USER_EMAIL(email);
-
-    const cached = await this.cacheService.get<User>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    let user: User | null;
-    if (needsOrganizations) {
-      user = await this.userRepository.findOne({
-        where: { email },
-        relations: ['organizations'],
-      });
-    } else {
-      user = await this.userRepository.findOne({
-        where: { email },
-      });
-    }
-
-    if (user) {
-      await this.cacheService.set(cacheKey, user, 900);
-    }
-
-    return user;
   }
 
   private async invalidateUserCaches(
     userId: number,
     email?: string,
+    oldEmail?: string,
   ): Promise<void> {
-    const promises = [
+    const promises: Promise<number | void>[] = [
       this.cacheService.del(CACHE_KEYS.USER(userId)),
       this.cacheService.del(CACHE_KEYS.USER_ORGS(userId)),
+      this.cacheService.del(CACHE_KEYS.JWT_SESSION(userId)),
     ];
 
     if (email) {
       promises.push(this.cacheService.del(CACHE_KEYS.USER_EMAIL(email)));
     }
+    if (oldEmail && oldEmail !== email) {
+      promises.push(this.cacheService.del(CACHE_KEYS.USER_EMAIL(oldEmail)));
+    }
 
-    await Promise.all(promises);
+    const results = await Promise.allSettled(promises);
+    const failures = results
+      .map((r, idx) =>
+        r.status === 'rejected' ? { idx, reason: r.reason as unknown } : null,
+      )
+      .filter((f): f is { idx: number; reason: unknown } => f !== null);
+
+    if (failures.length > 0) {
+      const failureMsg = failures
+        .map(
+          (f) =>
+            `Cache[${f.idx}]: ${f.reason instanceof Error ? f.reason.message : String(f.reason)}`,
+        )
+        .join(', ');
+      this.logger.error(
+        `⚠️ ${failures.length}/${promises.length} cache invalidations failed for user ${userId}: ${failureMsg}`,
+      );
+    }
   }
 
-  generateVerificationCode(): string {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let code = '';
-    for (let i = 0; i < 10; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return code;
+  private buildUserResponse(user: User, organizations: Organization[]) {
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      profilePicture: user.profilePicture,
+      isVerified: user.isVerified,
+      isWelcomeCompleted: user.isWelcomeCompleted,
+      onboardingCompleted: user.onboardingCompleted,
+      organizations,
+    };
   }
 
   async emailAuth(email: string, slug?: string) {
-    let user = await this.findUserForAuth(email, !!slug);
+    let user = await this.findUserForAuth(email, !!slug, true);
 
     if (!user) {
       user = this.userRepository.create({ email });
@@ -294,22 +302,21 @@ export class AuthService {
     if (slug && user.id) {
       const organization =
         await this.organizationService.getOrganizationBySlug(slug);
-
       const isPartOfOrg = await this.isUserPartOfOrganization(
         user.id,
         organization.id,
       );
-
       if (!isPartOfOrg) {
         throw new UnauthorizedException(
           'User is not part of this organization',
         );
       }
     }
-
     const verificationCode = this.generateVerificationCode();
     const verificationCodeExpiry = new Date();
-    verificationCodeExpiry.setMinutes(verificationCodeExpiry.getMinutes() + 15);
+    verificationCodeExpiry.setMinutes(
+      verificationCodeExpiry.getMinutes() + CODE_EXPIRY_MINUTES,
+    );
 
     user.verificationCode = verificationCode;
     user.verificationCodeExpiry = verificationCodeExpiry;
@@ -324,7 +331,7 @@ export class AuthService {
 
     return {
       message: 'Verification code sent to your email',
-      email: email,
+      email,
       slug: slug || null,
     };
   }
@@ -388,27 +395,19 @@ export class AuthService {
       }
 
       user.googleId = googleId;
-      if (!user.email) {
-        user.email = email;
-      }
+      if (!user.email) user.email = email;
       user.name = user.name || name || undefined;
-      if (picture) {
-        user.profilePicture = picture;
-      }
+      if (picture) user.profilePicture = picture;
       user.isVerified = true;
 
-      if (!user.organizations) {
-        user.organizations = [];
-      }
+      if (!user.organizations) user.organizations = [];
 
       if (slug) {
         const organization =
           await this.organizationService.getOrganizationBySlug(slug);
-
         const isAlreadyMember = user.organizations?.some(
           (org) => org.id === organization.id,
         );
-
         if (!isAlreadyMember) {
           user.organizations.push(organization);
         }
@@ -422,7 +421,6 @@ export class AuthService {
       }
 
       const allOrganizations = await this.getUserOrganizations(user.id);
-
       await this.cacheService.set(CACHE_KEYS.USER_GOOGLE(googleId), user, 1800);
 
       const { accessToken, refreshToken } = this.generateTokens(user);
@@ -440,26 +438,17 @@ export class AuthService {
       return {
         accessToken,
         refreshToken,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          profilePicture: user.profilePicture,
-          isVerified: user.isVerified,
-          isWelcomeCompleted: user.isWelcomeCompleted,
-          onboardingCompleted: user.onboardingCompleted,
-          organizations: allOrganizations,
-        },
+        user: this.buildUserResponse(user, allOrganizations),
         organizations: allOrganizations,
       };
     } catch (error) {
-      console.error('Google auth error:', error);
+      this.logger.error('Google auth error:', error);
       throw new UnauthorizedException('Invalid Google authorization code');
     }
   }
 
   async verifyCode(email: string, code: string, slug?: string, res?: Response) {
-    const user = await this.findUserForAuth(email, !!slug);
+    const user = await this.findUserForAuth(email, !!slug, true);
 
     if (!user) {
       throw new UnauthorizedException('User not found');
@@ -473,19 +462,24 @@ export class AuthService {
       throw new UnauthorizedException('Verification code expired');
     }
 
-    if (user.verificationCode !== code) {
+    const expectedBuf = Buffer.from(user.verificationCode, 'utf8');
+    const providedBuf = Buffer.from(code, 'utf8');
+
+    const codesMatch =
+      expectedBuf.length === providedBuf.length &&
+      timingSafeEqual(expectedBuf, providedBuf);
+
+    if (!codesMatch) {
       throw new UnauthorizedException('Invalid verification code');
     }
 
     if (slug) {
       const organization =
         await this.organizationService.getOrganizationBySlug(slug);
-
       const isPartOfOrg = await this.isUserPartOfOrganization(
         user.id,
         organization.id,
       );
-
       if (!isPartOfOrg) {
         throw new UnauthorizedException(
           'User is not part of this organization',
@@ -501,7 +495,6 @@ export class AuthService {
     await this.invalidateUserCaches(user.id, email);
 
     const allOrganizations = await this.getUserOrganizations(user.id);
-
     const { accessToken, refreshToken } = this.generateTokens(user);
 
     if (res) {
@@ -517,16 +510,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        profilePicture: user.profilePicture,
-        isVerified: user.isVerified,
-        isWelcomeCompleted: user.isWelcomeCompleted,
-        onboardingCompleted: user.onboardingCompleted,
-        organizations: allOrganizations,
-      },
+      user: this.buildUserResponse(user, allOrganizations),
       organizations: allOrganizations,
     };
   }
@@ -545,45 +529,32 @@ export class AuthService {
       throw new UnauthorizedException('User not found');
     }
 
+    let oldEmail: string | undefined;
     if (updateUserDto.email && updateUserDto.email !== user.email) {
       const existingUser = await this.userRepository.findOne({
         where: { email: updateUserDto.email },
       });
-
       if (existingUser) {
         throw new ConflictException('Email already exists');
       }
-
+      oldEmail = user.email;
       user.email = updateUserDto.email;
       user.isVerified = false;
     }
 
-    if (updateUserDto.name !== undefined) {
-      user.name = updateUserDto.name;
-    }
-
+    if (updateUserDto.name !== undefined) user.name = updateUserDto.name;
     if (updateUserDto.profilePicture !== undefined) {
       user.profilePicture = updateUserDto.profilePicture;
     }
 
     await this.userRepository.save(user);
-
-    await this.invalidateUserCaches(user.id, user.email);
+    await this.invalidateUserCaches(user.id, user.email, oldEmail);
 
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     return {
       message: 'User updated successfully',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        profilePicture: user.profilePicture,
-        isVerified: user.isVerified,
-        isWelcomeCompleted: user.isWelcomeCompleted,
-        onboardingCompleted: user.onboardingCompleted,
-        organizations: allOrganizations,
-      },
+      user: this.buildUserResponse(user, allOrganizations),
     };
   }
 
@@ -606,7 +577,7 @@ export class AuthService {
     }
 
     const user = await this.userRepository.findOne({
-      where: { id: payload.sub },
+      where: { id: payload.id },
     });
 
     if (!user) {
@@ -615,7 +586,6 @@ export class AuthService {
 
     const { accessToken, refreshToken: newRefreshToken } =
       this.generateTokens(user);
-
     const allOrganizations = await this.getUserOrganizations(user.id);
 
     this.setAuthCookie(
@@ -633,10 +603,7 @@ export class AuthService {
   }
 
   async completeWelcome(userId: number, res?: Response) {
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-      relations: ['organizations'],
-    });
+    const user = await this.userRepository.findOne({ where: { id: userId } });
 
     if (!user) {
       throw new UnauthorizedException('User not found');
@@ -644,20 +611,11 @@ export class AuthService {
 
     user.isWelcomeCompleted = true;
     await this.userRepository.save(user);
-
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
-      // ✅ FIXED: Use consistent cookie options
-      const cookieOptions = this.getCookieOptions();
-
-      console.log('[COOKIE] Setting welcome complete cookie', {
-        environment: process.env.NODE_ENV,
-        cookieOptions,
-      });
-
       res.cookie('_welcome_complete', 'true', {
-        ...cookieOptions,
+        ...this.getCookieOptions(),
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
     }
@@ -666,24 +624,12 @@ export class AuthService {
 
     return {
       message: 'Welcome completed',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        profilePicture: user.profilePicture,
-        isVerified: user.isVerified,
-        isWelcomeCompleted: user.isWelcomeCompleted,
-        onboardingCompleted: user.onboardingCompleted,
-        organizations: allOrganizations,
-      },
+      user: this.buildUserResponse(user, allOrganizations),
     };
   }
 
   async completeOnboarding(userId: number, res?: Response) {
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-      relations: ['organizations'],
-    });
+    const user = await this.userRepository.findOne({ where: { id: userId } });
 
     if (!user) {
       throw new UnauthorizedException('User not found');
@@ -691,20 +637,11 @@ export class AuthService {
 
     user.onboardingCompleted = true;
     await this.userRepository.save(user);
-
     await this.invalidateUserCaches(user.id, user.email);
 
     if (res) {
-      // ✅ FIXED: Use consistent cookie options
-      const cookieOptions = this.getCookieOptions();
-
-      console.log('[COOKIE] Setting onboarding complete cookie', {
-        environment: process.env.NODE_ENV,
-        cookieOptions,
-      });
-
       res.cookie('_onboarding_complete', 'true', {
-        ...cookieOptions,
+        ...this.getCookieOptions(),
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
     }
@@ -713,16 +650,7 @@ export class AuthService {
 
     return {
       message: 'Onboarding completed',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        profilePicture: user.profilePicture,
-        isVerified: user.isVerified,
-        isWelcomeCompleted: user.isWelcomeCompleted,
-        onboardingCompleted: user.onboardingCompleted,
-        organizations: allOrganizations,
-      },
+      user: this.buildUserResponse(user, allOrganizations),
     };
   }
 }

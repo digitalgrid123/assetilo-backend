@@ -45,6 +45,15 @@ export interface MaintenanceScheduleConfig {
 @Index(['siteId', 'isActive'])
 @Index(['organizationId', 'isActive'])
 @Index(['assetTagId'])
+@Index(['siteId', 'categoryId'])
+@Index(['siteId', 'healthStatusId'])
+@Index(['siteId', 'assetStateId'])
+@Index(['siteId', 'complianceStatusId'])
+@Index(['siteId', 'criticalityId'])
+@Index(['siteId', 'departmentId'])
+@Index(['siteId', 'locationId'])
+@Index(['siteId', 'assignedToId'])
+@Index(['siteId', 'maintainedById'])
 export class Asset {
   @PrimaryGeneratedColumn()
   id: number;
@@ -52,7 +61,7 @@ export class Asset {
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  @Column({ type: 'varchar', length: 100 })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   assetTagId?: string | null;
 
   @Column({ type: 'text', nullable: true })
