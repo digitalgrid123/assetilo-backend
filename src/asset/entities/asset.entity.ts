@@ -61,7 +61,7 @@ export class Asset {
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  @Column({ type: 'varchar', length: 100, unique: true, nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   assetTagId?: string | null;
 
   @Column({ type: 'text', nullable: true })

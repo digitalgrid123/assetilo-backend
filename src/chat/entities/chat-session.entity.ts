@@ -20,14 +20,14 @@ export class ChatSession {
   @Column()
   userId: number;
 
-  @Column({ nullable: true }) // ← CHANGED: Make nullable for global chat
+  @Column({ nullable: true })
   siteId: number | null;
 
-  @Column({ length: 255, default: 'New Chat' })
-  title: string;
+  @Column({ type: 'varchar', length: 255, default: 'New Chat', nullable: true })
+  title: string | null;
 
   @Column({ type: 'text', nullable: true })
-  lastMessage: string;
+  lastMessage: string | null;
 
   @Column({ default: true })
   isActive: boolean;
@@ -38,18 +38,16 @@ export class ChatSession {
   @UpdateDateColumn()
   updatedAt: Date;
 
-  // Relations
   @ManyToOne(() => User, { nullable: false })
   @JoinColumn({ name: 'userId' })
   user: User;
 
-  @ManyToOne(() => Site, { nullable: true }) // ← CHANGED: Make nullable
+  @ManyToOne(() => Site, { nullable: true })
   @JoinColumn({ name: 'siteId' })
   site: Site | null;
 
   @OneToMany(() => ChatMessage, (message) => message.session)
   messages: ChatMessage[];
 
-  // Computed fields (not stored in DB)
   messageCount?: number;
 }

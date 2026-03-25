@@ -37,16 +37,16 @@ export type HealthAnalysisData = {
   state?: string;
 };
 
-/** Typed metrics payload sent to the AI prompt — avoids `metrics: data as any` */
-type HealthMetricsPayload = Record<
-  string,
-  string | number | string[] | undefined
->;
+type HealthMetricsPayload = Record<string, string | number | string[]>;
 
 @Injectable()
 export class HealthAgentService {
   private readonly logger = new Logger(HealthAgentService.name);
   private readonly enabled: boolean;
+  private aiCallCount = 0;
+  private readonly MAX_AI_CALLS_PER_RUN: number;
+  private readonly USE_AI_FOR_ALERTS: boolean;
+  private readonly AI_CACHE_TTL = 7200; // 2 hours
 
   constructor(
     @InjectRepository(Asset) private assetRepository: Repository<Asset>,
@@ -63,27 +63,36 @@ export class HealthAgentService {
       'AGENT_HEALTH_CHECK_ENABLED',
       true,
     );
-    this.logger.log('Health Agent initialized');
+    this.MAX_AI_CALLS_PER_RUN = this.configService.get<number>(
+      'AGENT_MAX_AI_CALLS_PER_RUN',
+      10,
+    );
+    this.USE_AI_FOR_ALERTS = this.configService.get<boolean>(
+      'AGENT_USE_AI_ANALYSIS',
+      false,
+    );
+    this.logger.log(
+      `Health Agent initialized - AI: ${this.USE_AI_FOR_ALERTS ? 'ON' : 'OFF'}, Max calls: ${this.MAX_AI_CALLS_PER_RUN}`,
+    );
   }
 
-  // ─── Scheduled check ──────────────────────────────────────────────────────────
-
-  @Cron('*/15 * * * *')
+  @Cron('0 0 * * *')
   async runScheduledCheck(): Promise<void> {
     if (!this.enabled) return;
 
+    this.aiCallCount = 0;
+
     try {
       const sites = await this.siteRepository.find({
-        select: ['id'],
+        select: { id: true },
         take: 100,
       });
-      // Isolate per-site errors so one failure doesn't kill the entire run
       const results = await Promise.allSettled(
         sites.map((site) => this.analyzeSiteHealth(site.id)),
       );
       const failed = results.filter((r) => r.status === 'rejected').length;
       this.logger.log(
-        `Health agent: ${sites.length - failed} ok, ${failed} failed`,
+        `Health agent: ${sites.length - failed} ok, ${failed} failed, ${this.aiCallCount} AI calls used`,
       );
     } catch (error) {
       this.logger.error(
@@ -92,19 +101,23 @@ export class HealthAgentService {
     }
   }
 
-  // ─── Site-level analysis ──────────────────────────────────────────────────────
-
   async analyzeSiteHealth(siteId: number): Promise<AgentAlert[]> {
     try {
       const site = await this.siteRepository.findOne({
         where: { id: siteId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!site) return [];
 
       const assets = await this.assetRepository.find({
         where: { siteId, isActive: true },
-        select: ['id', 'name', 'assetTagId', 'healthStatusId', 'assetStateId'],
+        select: {
+          id: true,
+          name: true,
+          assetTagId: true,
+          healthStatusId: true,
+          assetStateId: true,
+        },
         relations: ['healthStatus', 'assetState'],
       });
 
@@ -119,23 +132,33 @@ export class HealthAgentService {
         const dedupeKey = this.buildDedupeKey('critical_assets', siteId, {
           bucket: Math.floor(metrics.criticalAssets / 5),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'critical_assets',
-            count: metrics.criticalAssets,
-            total: metrics.totalAssets,
-            healthScore: metrics.avgHealthScore,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'critical_assets',
+                count: metrics.criticalAssets,
+                total: metrics.totalAssets,
+                healthScore: metrics.avgHealthScore,
+              },
+              AlertSeverity.HIGH,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -145,58 +168,77 @@ export class HealthAgentService {
         const dedupeKey = this.buildDedupeKey('degradation', siteId, {
           bucket: Math.floor(metrics.degradationRate * 10),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const degradedAssets = assets
-            .filter((a) => this.isAssetDegrading(a))
-            .slice(0, 5)
-            .map((a) => a.name);
 
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'degradation',
-            rate: metrics.degradationRate,
-            affected: degradedAssets,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const degradedAssets = assets
+              .filter((a) => this.isAssetDegrading(a))
+              .slice(0, 5)
+              .map((a) => a.name);
+
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'degradation',
+                rate: metrics.degradationRate,
+                affected: degradedAssets,
+              },
+              AlertSeverity.MEDIUM,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
       const failingAssets = assets.filter(
         (a) => this.getAssetHealthScore(a) < 40,
       );
-
       for (const asset of failingAssets.slice(0, 3)) {
         const score = this.getAssetHealthScore(asset);
         const dedupeKey = this.buildDedupeKey('asset_critical', siteId, {
           assetId: asset.id,
           scoreBucket: Math.floor(score / 10),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'asset_critical',
-            assetName: asset.name,
-            assetTagId: asset.assetTagId ?? undefined,
-            healthScore: score,
-            state: asset.assetState?.name,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'asset_critical',
+                assetName: asset.name,
+                assetTagId: asset.assetTagId ?? undefined,
+                healthScore: score,
+                state: asset.assetState?.name,
+              },
+              AlertSeverity.CRITICAL,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               asset.id,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -215,21 +257,19 @@ export class HealthAgentService {
     }
   }
 
-  // ─── Global / org-level analysis ─────────────────────────────────────────────
-
   async analyzeOrganizationHealth(
     organizationId: number,
   ): Promise<AgentAlert[]> {
     try {
       const organization = await this.organizationRepository.findOne({
         where: { id: organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!organization) return [];
 
       const sites = await this.siteRepository.find({
         where: { organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (sites.length === 0) return [];
 
@@ -245,7 +285,12 @@ export class HealthAgentService {
       const siteIds = sites.map((s) => s.id);
       const assets = await this.assetRepository.find({
         where: { siteId: In(siteIds), isActive: true },
-        select: ['id', 'siteId', 'healthStatusId', 'assetStateId'],
+        select: {
+          id: true,
+          siteId: true,
+          healthStatusId: true,
+          assetStateId: true,
+        },
         relations: ['healthStatus', 'assetState'],
       });
 
@@ -282,46 +327,55 @@ export class HealthAgentService {
           },
         );
 
-        if (!(await this.alertExists(dedupeKey))) {
-          const siteSummaries = criticalSites.map(
-            ([sid, { siteName, metrics }]) => ({
-              siteId: sid,
-              siteName,
-              value: metrics.criticalAssets,
-            }),
-          );
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const siteSummaries = criticalSites.map(
+              ([sid, { siteName, metrics }]) => ({
+                siteId: sid,
+                siteName,
+                value: metrics.criticalAssets,
+              }),
+            );
 
-          const avgHealth = Math.round(
-            Array.from(siteMetricsMap.values()).reduce(
-              (sum, { metrics }) => sum + metrics.avgHealthScore,
-              0,
-            ) / siteMetricsMap.size,
-          );
+            const avgHealth = Math.round(
+              Array.from(siteMetricsMap.values()).reduce(
+                (sum, { metrics }) => sum + metrics.avgHealthScore,
+                0,
+              ) / siteMetricsMap.size,
+            );
 
-          const analysis = await this.analyzeWithAI(organization.name, {
-            type: 'org_critical_sites',
-            count: criticalSites.length,
-            total: sites.length,
-            healthScore: avgHealth,
-          });
+            const analysis = await this.analyzeWithAI(
+              organization.name,
+              {
+                type: 'org_critical_sites',
+                count: criticalSites.length,
+                total: sites.length,
+                healthScore: avgHealth,
+              },
+              AlertSeverity.HIGH,
+            );
 
-          analysis.deduplicationKey = dedupeKey;
-          analysis.metadata = {
-            ...analysis.metadata,
-            totalSites: sites.length,
-            affectedSites: criticalSites.length,
-            siteSummaries,
-          };
+            analysis.deduplicationKey = dedupeKey;
+            analysis.metadata = {
+              ...analysis.metadata,
+              totalSites: sites.length,
+              affectedSites: criticalSites.length,
+              siteSummaries,
+            };
 
-          alerts.push(
-            await this.createAlert(
+            return await this.createAlert(
               null,
               organizationId,
               null,
               analysis,
               AlertScope.GLOBAL,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -340,42 +394,64 @@ export class HealthAgentService {
     }
   }
 
-  // ─── Deduplication ────────────────────────────────────────────────────────────
-
   private buildDedupeKey(
     alertType: string,
     scopeId: number,
     extras: Record<string, unknown>,
   ): string {
-    const raw = JSON.stringify({ alertType, scopeId, ...extras });
+    // Include today's date — same alert type can recur daily
+    // but duplicate runs within the same day are blocked.
+    const today = new Date().toISOString().slice(0, 10); // "YYYY-MM-DD"
+    const raw = JSON.stringify({ alertType, scopeId, today, ...extras });
     return `dedupe:health:${createHash('md5').update(raw).digest('hex')}`;
   }
 
+  private async tryCreateAlertWithLock(
+    dedupeKey: string,
+    createFn: () => Promise<AgentAlert>,
+  ): Promise<AgentAlert | null> {
+    const lockKey = `lock:${dedupeKey}`;
+
+    // cacheService.set never throws — emulate NX with get-then-set
+    const existingLock = await this.cacheService.get<string>(lockKey);
+    if (existingLock) {
+      this.logger.debug(`Lock already held for ${dedupeKey}, skipping`);
+      return null;
+    }
+    await this.cacheService.set(lockKey, 'locked', 30);
+
+    try {
+      if (await this.alertExists(dedupeKey)) {
+        return null;
+      }
+      return await createFn();
+    } finally {
+      await this.cacheService.del(lockKey);
+    }
+  }
+
   private async alertExists(dedupeKey: string): Promise<boolean> {
-    // Fast path: cache hit (TTL slightly under cron interval)
     const cached = await this.cacheService.get<boolean>(dedupeKey);
     if (cached) return true;
 
-    // Slow path: query DB via JSON_EXTRACT on the metadata column
     const count = await this.alertRepository
       .createQueryBuilder('alert')
       .where('alert.agentType = :type', { type: AgentType.HEALTH })
       .andWhere('alert.status IN (:...statuses)', {
         statuses: [AlertStatus.ACTIVE, AlertStatus.ACKNOWLEDGED],
       })
-      .andWhere(`JSON_EXTRACT(alert.metadata, '$.deduplicationKey') = :key`, {
-        key: dedupeKey,
-      })
+      .andWhere(
+        `(alert.metadata IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(alert.metadata, '$.deduplicationKey')) = :key)`,
+        { key: dedupeKey },
+      )
       .getCount();
 
     if (count > 0) {
-      await this.cacheService.set(dedupeKey, true, 840);
+      await this.cacheService.set(dedupeKey, true, 86400); // 24 h
       return true;
     }
     return false;
   }
-
-  // ─── Helpers ──────────────────────────────────────────────────────────────────
 
   private calculateHealthMetrics(assets: Asset[]): HealthMetrics {
     const totalAssets = assets.length;
@@ -425,28 +501,50 @@ export class HealthAgentService {
     return 70;
   }
 
-  /**
-   * Convert HealthAnalysisData to a plain typed payload for the prompt builder.
-   * Avoids `data as any` by building an explicit Record.
-   */
   private toMetricsPayload(data: HealthAnalysisData): HealthMetricsPayload {
     const payload: HealthMetricsPayload = { type: data.type };
-    if (data.count !== undefined) payload['count'] = data.count;
-    if (data.rate !== undefined) payload['rate'] = data.rate;
-    if (data.total !== undefined) payload['total'] = data.total;
-    if (data.affected !== undefined) payload['affected'] = data.affected;
-    if (data.assetName !== undefined) payload['assetName'] = data.assetName;
-    if (data.assetTagId !== undefined) payload['assetTagId'] = data.assetTagId;
-    if (data.healthScore !== undefined)
-      payload['healthScore'] = data.healthScore;
-    if (data.state !== undefined) payload['state'] = data.state;
+
+    if (data.count !== undefined) payload.count = data.count;
+    if (data.rate !== undefined) payload.rate = data.rate;
+    if (data.total !== undefined) payload.total = data.total;
+    if (data.affected !== undefined) payload.affected = data.affected;
+    if (data.assetName !== undefined) payload.assetName = data.assetName;
+    if (data.assetTagId !== undefined) payload.assetTagId = data.assetTagId;
+    if (data.healthScore !== undefined) payload.healthScore = data.healthScore;
+    if (data.state !== undefined) payload.state = data.state;
+
     return payload;
   }
 
   private async analyzeWithAI(
     contextName: string,
     data: HealthAnalysisData,
+    severity: AlertSeverity,
   ): Promise<AgentAnalysisResult> {
+    if (severity === AlertSeverity.LOW) {
+      this.logger.debug('Low severity - using fallback analysis');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (!this.USE_AI_FOR_ALERTS) {
+      this.logger.debug('AI disabled - using fallback analysis');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (this.aiCallCount >= this.MAX_AI_CALLS_PER_RUN) {
+      this.logger.warn(
+        `AI call limit reached (${this.MAX_AI_CALLS_PER_RUN}) - using fallback`,
+      );
+      return this.fallbackAnalysis(data);
+    }
+
+    const cacheKey = this.buildAICacheKey(data);
+    const cached = await this.cacheService.get<AgentAnalysisResult>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Using cached AI analysis for ${data.type}`);
+      return cached;
+    }
+
     try {
       const prompt = PromptBuilder.buildAgentPrompt({
         agentType: 'Health & Performance Agent',
@@ -458,25 +556,32 @@ export class HealthAgentService {
       const openai = this.openaiService.getClient();
       const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
-        max_tokens: 300,
+        max_tokens: 500,
         temperature: 0.3,
         messages: [
           { role: 'system', content: prompt },
           {
             role: 'user',
             content:
-              'Analyze and provide: 1) summary (1 sentence) 2) action required (1 sentence) 3) impact if ignored (1 sentence)',
+              'Analyze briefly: 1) issue 2) action 3) impact. Max 3 sentences each.',
           },
         ],
       });
+
+      this.aiCallCount++;
+
+      if (!completion.choices?.[0]?.message?.content) {
+        this.logger.warn('Invalid OpenAI response structure, using fallback');
+        return this.fallbackAnalysis(data);
+      }
 
       if (completion.usage?.total_tokens) {
         this.openaiService.trackTokenUsage(completion.usage.total_tokens);
       }
 
-      const aiResponse = completion.choices[0]?.message?.content ?? '';
+      const aiResponse = completion.choices[0].message.content;
 
-      return {
+      const result: AgentAnalysisResult = {
         severity: this.determineSeverity(data),
         message: this.generateMessage(data),
         aiAnalysis: aiResponse,
@@ -496,12 +601,22 @@ export class HealthAgentService {
           estimatedImpact: 'Medium to High',
         },
       };
+
+      await this.cacheService.set(cacheKey, result, this.AI_CACHE_TTL);
+
+      return result;
     } catch (error) {
       this.logger.error(
         `AI analysis error: ${error instanceof Error ? error.message : 'Unknown'}`,
       );
       return this.fallbackAnalysis(data);
     }
+  }
+
+  private buildAICacheKey(data: HealthAnalysisData): string {
+    const countBucket = data.count ? Math.floor(data.count / 5) : 0;
+    const rateBucket = data.rate ? Math.floor(data.rate * 10) : 0;
+    return `ai:health:${data.type}:c${countBucket}:r${rateBucket}`;
   }
 
   private determineSeverity(data: HealthAnalysisData): AlertSeverity {
@@ -546,19 +661,40 @@ export class HealthAgentService {
   }
 
   private extractAction(aiResponse: string): string {
-    const actionMatch = aiResponse.match(/action required?:?\s*([^.\n]+)/i);
+    const actionMatch = aiResponse.match(/2\)\s*(.+?)(?=3\)|$)/is);
     if (actionMatch?.[1]) return actionMatch[1].trim();
-    const recommendMatch = aiResponse.match(/recommend(?:ed)?:?\s*([^.\n]+)/i);
+
+    const keywordMatch = aiResponse.match(
+      /action(?:\s+required)?:?\s*(.+?)(?=3\)|impact|$)/is,
+    );
+    if (keywordMatch?.[1]) return keywordMatch[1].trim();
+
+    const recommendMatch = aiResponse.match(
+      /recommend(?:ed)?:?\s*(.+?)(?=3\)|impact|$)/is,
+    );
     if (recommendMatch?.[1]) return recommendMatch[1].trim();
-    return aiResponse.split(/[.\n]/)[0].substring(0, 200);
+
+    return aiResponse.substring(0, 300).trim();
   }
 
   private fallbackAnalysis(data: HealthAnalysisData): AgentAnalysisResult {
+    const severity = this.determineSeverity(data);
+    const actionMessages: Record<AlertSeverity, string> = {
+      [AlertSeverity.CRITICAL]:
+        'Schedule immediate inspection within 24 hours. Prepare maintenance resources.',
+      [AlertSeverity.HIGH]:
+        'Review affected assets within 48 hours. Schedule maintenance review.',
+      [AlertSeverity.MEDIUM]:
+        'Monitor asset health trends. Schedule preventive maintenance within 1 week.',
+      [AlertSeverity.LOW]:
+        'Continue monitoring. Review during next scheduled maintenance cycle.',
+    };
+
     return {
-      severity: this.determineSeverity(data),
+      severity,
       message: this.generateMessage(data),
-      aiAnalysis: 'AI analysis unavailable. Rule-based assessment applied.',
-      actionRequired: 'Schedule immediate inspection and maintenance review.',
+      aiAnalysis: `Rule-based assessment: ${this.generateMessage(data)}. Immediate action recommended for ${severity} severity alerts.`,
+      actionRequired: actionMessages[severity],
       metadata: {
         metricValue:
           typeof data.count === 'number'
@@ -567,7 +703,8 @@ export class HealthAgentService {
               ? data.rate
               : 0,
         trend: 'degrading',
-        estimatedImpact: 'Medium',
+        estimatedImpact:
+          severity === AlertSeverity.CRITICAL ? 'High' : 'Medium',
       },
     };
   }
@@ -579,7 +716,6 @@ export class HealthAgentService {
     analysis: AgentAnalysisResult,
     scope: AlertScope,
   ): Promise<AgentAlert> {
-    // Build a fully-typed metadata object — no `as any` needed
     const metadata: AlertMetadata = {
       ...analysis.metadata,
       deduplicationKey: analysis.deduplicationKey,
@@ -599,17 +735,26 @@ export class HealthAgentService {
       metadata,
     });
 
+    // Mark dedup key in cache BEFORE saving so concurrent calls see it immediately
+    if (analysis.deduplicationKey) {
+      await this.cacheService.set(analysis.deduplicationKey, true, 86400); // 24 h
+    }
+
     const saved = await this.alertRepository.save(alert);
 
-    if (analysis.deduplicationKey) {
-      await this.cacheService.set(analysis.deduplicationKey, true, 840);
-    }
-    if (siteId)
-      await this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`);
-    if (organizationId)
-      await this.cacheService.delPattern(
-        `agent:alerts:org:${organizationId}:*`,
+    const cacheInvalidations: Promise<number>[] = [];
+    if (siteId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`),
       );
+    }
+    if (organizationId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:org:${organizationId}:*`),
+      );
+    }
+
+    await Promise.all(cacheInvalidations);
 
     this.logger.log(
       `Health alert [${scope}] ${siteId ? `site ${siteId}` : `org ${organizationId}`}: ${analysis.message}`,

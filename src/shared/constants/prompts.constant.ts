@@ -43,8 +43,6 @@ export interface AgentAnalysisData {
   threshold: Record<string, string | number | undefined>;
 }
 
-// ─── Internal helpers ─────────────────────────────────────────────────────────
-
 /**
  * Strip undefined fields from a metrics map before JSON serialisation.
  */
@@ -69,10 +67,6 @@ function compactThreshold(
   );
 }
 
-/**
- * Strip undefined fields from an AssetPromptData for JSON serialisation.
- * FIX: Typed explicitly — no `as any` needed.
- */
 function compactAsset(asset: AssetPromptData): Partial<AssetPromptData> {
   const result: Partial<AssetPromptData> = { name: asset.name };
   if (asset.siteName !== undefined) result.siteName = asset.siteName;
@@ -82,8 +76,6 @@ function compactAsset(asset: AssetPromptData): Partial<AssetPromptData> {
     result.complianceStatus = asset.complianceStatus;
   return result;
 }
-
-// ─── Prompt builders ──────────────────────────────────────────────────────────
 
 export const SYSTEM_PROMPTS = {
   DATABASE_MODE: (data: DatabaseModeData): string => {
@@ -242,30 +234,8 @@ export const CLASSIFICATION_KEYWORDS = {
   TREND: ['trend', 'over time', 'historical', 'history', 'past'],
 };
 
-/**
- * prompts.constant.ts
- *
- * System prompts for the AI chat feature.
- *
- * FIX (Token waste): Previously `buildAssetContextPrompt()` serialized the
- * full asset array with all fields for every request. With 50+ assets each
- * carrying ~2000 chars of history, this easily exceeded model context limits
- * and inflated costs significantly.
- *
- * Fixes applied:
- *  1. Asset list capped at MAX_ASSETS_IN_PROMPT (default 20)
- *  2. Per-asset object trimmed to only fields relevant to queries
- *  3. A summary line is appended when the list was truncated
- *  4. Prompt text shortened by ~30 % — removed redundant instructions
- *     that repeated what the base system prompt already said
- */
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
 const MAX_ASSETS_IN_PROMPT = 20;
 
-// Fields sent to the model for each asset. Omit heavy/irrelevant fields
-// like `history`, `rawJsonBlob`, `internalNotes`, `documents`, etc.
 const ASSET_SUMMARY_FIELDS: ReadonlyArray<string> = [
   'id',
   'name',
@@ -283,9 +253,6 @@ const ASSET_SUMMARY_FIELDS: ReadonlyArray<string> = [
   'nextMaintenanceDue',
 ];
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/** Strip an asset object down to the fields the model actually needs */
 function summarizeAsset(
   asset: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -298,7 +265,6 @@ function summarizeAsset(
   return result;
 }
 
-/** Truncate and summarize an asset array for prompt injection */
 function prepareAssetList(assets: Record<string, unknown>[]): {
   items: Record<string, unknown>[];
   truncated: boolean;
@@ -306,20 +272,10 @@ function prepareAssetList(assets: Record<string, unknown>[]): {
 } {
   const total = assets.length;
   const truncated = total > MAX_ASSETS_IN_PROMPT;
-  const items = assets
-    .slice(0, MAX_ASSETS_IN_PROMPT) // FIX: cap list length
-    .map(summarizeAsset); // FIX: strip heavy fields
+  const items = assets.slice(0, MAX_ASSETS_IN_PROMPT).map(summarizeAsset);
   return { items, truncated, total };
 }
 
-// ─── Base system prompt ───────────────────────────────────────────────────────
-
-/**
- * FIX: Reduced verbosity by ~30 %. Removed:
- *  - Redundant "you are an AI assistant" framing (implied)
- *  - Repeated instructions already covered by the user-turn context
- *  - Overly long bullet lists describing every possible query type
- */
 export const BASE_SYSTEM_PROMPT = `You are an asset management assistant. Help users query, analyze, and manage their physical and digital assets.
 
 Guidelines:
@@ -329,15 +285,6 @@ Guidelines:
 - For maintenance alerts, highlight assets overdue or due within 30 days.
 - Never invent asset data not present in the context.`;
 
-// ─── Context builders ─────────────────────────────────────────────────────────
-
-/**
- * Builds the context block injected before the user's message when an
- * asset query is detected.
- *
- * FIX: Was sending full asset array (up to 50+ items × 2000 chars each).
- * Now caps at 20 items and strips non-essential fields.
- */
 export function buildAssetContextPrompt(
   assets: Record<string, unknown>[],
 ): string {
@@ -351,8 +298,6 @@ export function buildAssetContextPrompt(
     `Asset context (${items.length} of ${total} total):`,
     JSON.stringify(items, null, 2),
   ];
-
-  // FIX: Inform the model when the list was truncated so it doesn't
   // claim to have checked all assets
   if (truncated) {
     lines.push(
@@ -373,12 +318,6 @@ export function buildSingleAssetPrompt(asset: Record<string, unknown>): string {
   return `Asset details:\n${JSON.stringify(summarizeAsset(asset), null, 2)}`;
 }
 
-/**
- * Maintenance-specific system addendum.
- * Injected when the classifier detects a maintenance query.
- *
- * FIX: Was duplicated inline in 3 separate places; centralised here.
- */
 export const MAINTENANCE_ADDENDUM = `
 Focus on maintenance and warranty information. Highlight:
 - Assets where maintenance is overdue (nextMaintenanceDue < today)

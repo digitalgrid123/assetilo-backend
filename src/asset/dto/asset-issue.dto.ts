@@ -18,9 +18,6 @@ export class CreateAssetIssueDto {
   @IsInt()
   assetId: number;
 
-  @IsInt()
-  reportedBy: number;
-
   @IsDateString()
   reportedDate: string;
 
@@ -31,9 +28,7 @@ export class CreateAssetIssueDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  imagePaths?: string[]; // Changed from 'images' to 'imagePaths' for clarity
-  // These should be file paths returned from the upload endpoint
-  // Example: ["/uploads/issues/issue-uuid.jpg", "/uploads/issues/issue-uuid.png"]
+  imagePaths?: string[];
 
   @IsOptional()
   @IsInt()
@@ -57,16 +52,11 @@ export class UpdateAssetIssueDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  imagePaths?: string[]; // Changed from 'images' to 'imagePaths'
-  // Set to empty array [] to clear all images, or provide new paths to replace
+  imagePaths?: string[];
 
   @IsOptional()
   @IsDateString()
   reportedDate?: string;
-
-  @IsOptional()
-  @IsInt()
-  reportedBy?: number;
 
   @IsOptional()
   @IsInt()

@@ -36,12 +36,16 @@ interface FinanceAnalysisData {
   totalMaintenanceCost?: number;
 }
 
-/** Plain serialisable payload for the prompt builder — no `as any` needed */
-type FinanceMetricsPayload = Record<string, string | number | undefined>;
+type FinanceMetricsPayload = Record<string, string | number>;
 
 @Injectable()
 export class FinanceAgentService {
   private readonly logger = new Logger(FinanceAgentService.name);
+  private readonly enabled: boolean;
+  private aiCallCount = 0;
+  private readonly MAX_AI_CALLS_PER_RUN: number;
+  private readonly USE_AI_FOR_ALERTS: boolean;
+  private readonly AI_CACHE_TTL = 7200; // 2 hours
 
   constructor(
     @InjectRepository(Asset) private assetRepository: Repository<Asset>,
@@ -54,14 +58,32 @@ export class FinanceAgentService {
     private configService: ConfigService,
     private openaiService: OpenAIService,
   ) {
-    this.logger.log('Finance Agent initialized');
+    this.enabled = this.configService.get<boolean>(
+      'AGENT_FINANCE_CHECK_ENABLED',
+      true,
+    );
+    this.MAX_AI_CALLS_PER_RUN = this.configService.get<number>(
+      'AGENT_MAX_AI_CALLS_PER_RUN',
+      10,
+    );
+    this.USE_AI_FOR_ALERTS = this.configService.get<boolean>(
+      'AGENT_USE_AI_ANALYSIS',
+      false,
+    );
+    this.logger.log(
+      `Finance Agent initialized - Enabled: ${this.enabled}, AI: ${this.USE_AI_FOR_ALERTS ? 'ON' : 'OFF'}, Max calls: ${this.MAX_AI_CALLS_PER_RUN}`,
+    );
   }
 
-  @Cron('*/15 * * * *')
+  @Cron('0 0 * * *')
   async runScheduledCheck(): Promise<void> {
+    if (!this.enabled) return;
+
+    this.aiCallCount = 0;
+
     try {
       const sites = await this.siteRepository.find({
-        select: ['id'],
+        select: { id: true },
         take: 100,
       });
       const results = await Promise.allSettled(
@@ -69,7 +91,7 @@ export class FinanceAgentService {
       );
       const failed = results.filter((r) => r.status === 'rejected').length;
       this.logger.log(
-        `Finance agent: ${sites.length - failed} ok, ${failed} failed`,
+        `Finance agent: ${sites.length - failed} ok, ${failed} failed, ${this.aiCallCount} AI calls used`,
       );
     } catch (error) {
       this.logger.error(
@@ -82,20 +104,20 @@ export class FinanceAgentService {
     try {
       const site = await this.siteRepository.findOne({
         where: { id: siteId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!site) return [];
 
       const assets = await this.assetRepository.find({
         where: { siteId, isActive: true },
-        select: [
-          'id',
-          'name',
-          'assetTagId',
-          'purchaseCost',
-          'currentValue',
-          'createdAt',
-        ],
+        select: {
+          id: true,
+          name: true,
+          assetTagId: true,
+          purchaseCost: true,
+          currentValue: true,
+          createdAt: true,
+        },
       });
 
       if (assets.length === 0) return [];
@@ -110,23 +132,38 @@ export class FinanceAgentService {
         const dedupeKey = this.buildDedupeKey('budget_variance', siteId, {
           bucket: Math.floor(Math.abs(metrics.budgetVariance) * 10),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'budget_variance',
-            variance: metrics.budgetVariance,
-            totalCost: metrics.totalMaintenanceCost,
-            costPerAsset: metrics.costPerAsset,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const severity = this.determineSeverity({
+              type: 'budget_variance',
+              variance: metrics.budgetVariance,
+            });
+
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'budget_variance',
+                variance: metrics.budgetVariance,
+                totalCost: metrics.totalMaintenanceCost,
+                costPerAsset: metrics.costPerAsset,
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -134,23 +171,38 @@ export class FinanceAgentService {
         const dedupeKey = this.buildDedupeKey('cost_increase', siteId, {
           bucket: Math.floor((metrics.unexpectedCosts ?? 0) / 10_000),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'cost_increase',
-            trend: metrics.costTrend,
-            totalCost: metrics.totalMaintenanceCost,
-            unexpectedCosts: metrics.unexpectedCosts,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const severity = this.determineSeverity({
+              type: 'cost_increase',
+              unexpectedCosts: metrics.unexpectedCosts,
+            });
+
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'cost_increase',
+                trend: metrics.costTrend,
+                totalCost: metrics.totalMaintenanceCost,
+                unexpectedCosts: metrics.unexpectedCosts,
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -175,13 +227,13 @@ export class FinanceAgentService {
     try {
       const organization = await this.organizationRepository.findOne({
         where: { id: organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!organization) return [];
 
       const sites = await this.siteRepository.find({
         where: { organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (sites.length === 0) return [];
 
@@ -196,7 +248,13 @@ export class FinanceAgentService {
       const siteIds = sites.map((s) => s.id);
       const assets = await this.assetRepository.find({
         where: { siteId: In(siteIds), isActive: true },
-        select: ['id', 'siteId', 'purchaseCost', 'currentValue', 'createdAt'],
+        select: {
+          id: true,
+          siteId: true,
+          purchaseCost: true,
+          currentValue: true,
+          createdAt: true,
+        },
       });
 
       if (assets.length === 0) return alerts;
@@ -228,39 +286,53 @@ export class FinanceAgentService {
           { bucket: Math.floor(overBudgetSites.length / 2) },
         );
 
-        if (!(await this.alertExists(dedupeKey))) {
-          const orgMetrics = this.calculateFinanceMetrics(assets);
-          const siteSummaries = overBudgetSites.map(
-            ([sid, { siteName, variance }]) => ({
-              siteId: sid,
-              siteName,
-              value: Math.round(variance * 100),
-            }),
-          );
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const orgMetrics = this.calculateFinanceMetrics(assets);
+            const siteSummaries = overBudgetSites.map(
+              ([sid, { siteName, variance }]) => ({
+                siteId: sid,
+                siteName,
+                value: Math.round(variance * 100),
+              }),
+            );
 
-          const analysis = await this.analyzeWithAI(organization.name, {
-            type: 'org_budget_variance',
-            variance: orgMetrics.budgetVariance,
-            totalCost: orgMetrics.totalMaintenanceCost,
-            costPerAsset: orgMetrics.costPerAsset,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          analysis.metadata = {
-            ...analysis.metadata,
-            totalSites: sites.length,
-            affectedSites: overBudgetSites.length,
-            siteSummaries,
-          };
+            const severity = this.determineSeverity({
+              type: 'org_budget_variance',
+              variance: orgMetrics.budgetVariance,
+            });
 
-          alerts.push(
-            await this.createAlert(
+            const analysis = await this.analyzeWithAI(
+              organization.name,
+              {
+                type: 'org_budget_variance',
+                variance: orgMetrics.budgetVariance,
+                totalCost: orgMetrics.totalMaintenanceCost,
+                costPerAsset: orgMetrics.costPerAsset,
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            analysis.metadata = {
+              ...analysis.metadata,
+              totalSites: sites.length,
+              affectedSites: overBudgetSites.length,
+              siteSummaries,
+            };
+
+            return await this.createAlert(
               null,
               organizationId,
               null,
               analysis,
               AlertScope.GLOBAL,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -279,15 +351,40 @@ export class FinanceAgentService {
     }
   }
 
-  // ─── Deduplication ────────────────────────────────────────────────────────────
-
   private buildDedupeKey(
     alertType: string,
     scopeId: number,
     extras: Record<string, unknown>,
   ): string {
-    const raw = JSON.stringify({ alertType, scopeId, ...extras });
+    // Include today's date — same alert type can recur daily
+    // but duplicate runs within the same day are blocked.
+    const today = new Date().toISOString().slice(0, 10); // "YYYY-MM-DD"
+    const raw = JSON.stringify({ alertType, scopeId, today, ...extras });
     return `dedupe:finance:${createHash('md5').update(raw).digest('hex')}`;
+  }
+
+  private async tryCreateAlertWithLock(
+    dedupeKey: string,
+    createFn: () => Promise<AgentAlert>,
+  ): Promise<AgentAlert | null> {
+    const lockKey = `lock:${dedupeKey}`;
+
+    // cacheService.set never throws — emulate NX with get-then-set
+    const existingLock = await this.cacheService.get<string>(lockKey);
+    if (existingLock) {
+      this.logger.debug(`Lock already held for ${dedupeKey}, skipping`);
+      return null;
+    }
+    await this.cacheService.set(lockKey, 'locked', 30);
+
+    try {
+      if (await this.alertExists(dedupeKey)) {
+        return null;
+      }
+      return await createFn();
+    } finally {
+      await this.cacheService.del(lockKey);
+    }
   }
 
   private async alertExists(dedupeKey: string): Promise<boolean> {
@@ -300,19 +397,18 @@ export class FinanceAgentService {
       .andWhere('alert.status IN (:...statuses)', {
         statuses: [AlertStatus.ACTIVE, AlertStatus.ACKNOWLEDGED],
       })
-      .andWhere(`JSON_EXTRACT(alert.metadata, '$.deduplicationKey') = :key`, {
-        key: dedupeKey,
-      })
+      .andWhere(
+        `(alert.metadata IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(alert.metadata, '$.deduplicationKey')) = :key)`,
+        { key: dedupeKey },
+      )
       .getCount();
 
     if (count > 0) {
-      await this.cacheService.set(dedupeKey, true, 840);
+      await this.cacheService.set(dedupeKey, true, 86400); // 24 h
       return true;
     }
     return false;
   }
-
-  // ─── Helpers ──────────────────────────────────────────────────────────────────
 
   private calculateFinanceMetrics(assets: Asset[]): FinanceMetrics {
     const totalPurchaseCost = assets.reduce(
@@ -353,30 +449,53 @@ export class FinanceAgentService {
     };
   }
 
-  /**
-   * Convert FinanceAnalysisData into a typed serialisable payload.
-   * Replaces `data as any` when calling PromptBuilder.
-   */
   private toMetricsPayload(data: FinanceAnalysisData): FinanceMetricsPayload {
     const payload: FinanceMetricsPayload = { type: data.type };
-    if (data.trend !== undefined) payload['trend'] = data.trend;
-    if (data.variance !== undefined) payload['variance'] = data.variance;
-    if (data.totalCost !== undefined) payload['totalCost'] = data.totalCost;
+
+    if (data.trend !== undefined) payload.trend = data.trend;
+    if (data.variance !== undefined) payload.variance = data.variance;
+    if (data.totalCost !== undefined) payload.totalCost = data.totalCost;
     if (data.costPerAsset !== undefined)
-      payload['costPerAsset'] = data.costPerAsset;
+      payload.costPerAsset = data.costPerAsset;
     if (data.unexpectedCosts !== undefined)
-      payload['unexpectedCosts'] = data.unexpectedCosts;
+      payload.unexpectedCosts = data.unexpectedCosts;
     if (data.budgetVariance !== undefined)
-      payload['budgetVariance'] = data.budgetVariance;
+      payload.budgetVariance = data.budgetVariance;
     if (data.totalMaintenanceCost !== undefined)
-      payload['totalMaintenanceCost'] = data.totalMaintenanceCost;
+      payload.totalMaintenanceCost = data.totalMaintenanceCost;
+
     return payload;
   }
 
   private async analyzeWithAI(
     contextName: string,
     data: FinanceAnalysisData,
+    severity: AlertSeverity,
   ): Promise<AgentAnalysisResult> {
+    if (severity === AlertSeverity.LOW) {
+      this.logger.debug('Low severity - using fallback');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (!this.USE_AI_FOR_ALERTS) {
+      this.logger.debug('AI disabled - using fallback');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (this.aiCallCount >= this.MAX_AI_CALLS_PER_RUN) {
+      this.logger.warn(
+        `AI call limit reached (${this.MAX_AI_CALLS_PER_RUN}) - using fallback`,
+      );
+      return this.fallbackAnalysis(data);
+    }
+
+    const cacheKey = this.buildAICacheKey(data);
+    const cached = await this.cacheService.get<AgentAnalysisResult>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Using cached AI analysis for ${data.type}`);
+      return cached;
+    }
+
     try {
       const prompt = PromptBuilder.buildAgentPrompt({
         agentType: 'Finance & Cost Agent',
@@ -388,41 +507,62 @@ export class FinanceAgentService {
       const openai = this.openaiService.getClient();
       const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
-        max_tokens: 300,
+        max_tokens: 200,
         temperature: 0.3,
         messages: [
           { role: 'system', content: prompt },
           {
             role: 'user',
-            content: 'Analyze and provide 3 lines: issue, action, impact.',
+            content:
+              'Analyze briefly: 1) issue 2) action 3) impact. Max 2 sentences each.',
           },
         ],
       });
+
+      this.aiCallCount++;
+
+      if (!completion.choices?.[0]?.message?.content) {
+        this.logger.warn('Invalid OpenAI response structure, using fallback');
+        return this.fallbackAnalysis(data);
+      }
 
       if (completion.usage?.total_tokens) {
         this.openaiService.trackTokenUsage(completion.usage.total_tokens);
       }
 
-      const aiResponse = completion.choices[0]?.message?.content ?? '';
+      const aiResponse = completion.choices[0].message.content;
 
-      return {
+      const result: AgentAnalysisResult = {
         severity: this.determineSeverity(data),
         message: this.generateMessage(data),
         aiAnalysis: aiResponse,
         actionRequired: this.extractAction(aiResponse),
         metadata: {
-          metricValue: data.variance ?? data.totalCost,
+          metricValue: data.variance ?? data.totalCost ?? 0,
           threshold: DEFAULT_THRESHOLDS.finance.maxBudgetVariance,
           trend: data.trend ?? 'increasing',
           estimatedImpact: this.estimateImpact(data),
         },
       };
+
+      await this.cacheService.set(cacheKey, result, this.AI_CACHE_TTL);
+      return result;
     } catch (error) {
       this.logger.error(
         `Finance AI error: ${error instanceof Error ? error.message : 'Unknown'}`,
       );
       return this.fallbackAnalysis(data);
     }
+  }
+
+  private buildAICacheKey(data: FinanceAnalysisData): string {
+    const varianceBucket = data.variance
+      ? Math.floor(Math.abs(data.variance) * 10)
+      : 0;
+    const costBucket = data.unexpectedCosts
+      ? Math.floor(data.unexpectedCosts / 10_000)
+      : 0;
+    return `ai:finance:${data.type}:v${varianceBucket}:c${costBucket}`;
   }
 
   private determineSeverity(data: FinanceAnalysisData): AlertSeverity {
@@ -462,9 +602,13 @@ export class FinanceAgentService {
   }
 
   private extractAction(aiResponse: string): string {
-    const m = aiResponse.match(/action:?\s*([^.\n]+)/i);
-    if (m?.[1]) return m[1].trim();
-    return aiResponse.split(/[.\n]/)[0].substring(0, 200);
+    const actionMatch = aiResponse.match(/2\)\s*(.+?)(?=3\)|$)/is);
+    if (actionMatch?.[1]) return actionMatch[1].trim();
+
+    const keywordMatch = aiResponse.match(/action:?\s*(.+?)(?=3\)|impact|$)/is);
+    if (keywordMatch?.[1]) return keywordMatch[1].trim();
+
+    return aiResponse.substring(0, 300).trim();
   }
 
   private estimateImpact(data: FinanceAnalysisData): string {
@@ -475,12 +619,23 @@ export class FinanceAgentService {
   }
 
   private fallbackAnalysis(data: FinanceAnalysisData): AgentAnalysisResult {
+    const severity = this.determineSeverity(data);
+    const actionMessages: Record<AlertSeverity, string> = {
+      [AlertSeverity.CRITICAL]:
+        'Immediate budget review required. Freeze non-essential spending within 24 hours.',
+      [AlertSeverity.HIGH]:
+        'Review service contracts and vendor costs within 48 hours. Identify cost reduction opportunities.',
+      [AlertSeverity.MEDIUM]:
+        'Conduct cost-benefit analysis within 1 week. Review maintenance contracts for optimization.',
+      [AlertSeverity.LOW]:
+        'Monitor cost trends. Review during next quarterly budget assessment.',
+    };
+
     return {
-      severity: this.determineSeverity(data),
+      severity,
       message: this.generateMessage(data),
-      aiAnalysis: 'Review service contracts and vendor costs.',
-      actionRequired:
-        'Conduct cost-benefit analysis and review maintenance contracts.',
+      aiAnalysis: `Rule-based assessment: ${this.generateMessage(data)}. Recommend ${severity} priority cost review.`,
+      actionRequired: actionMessages[severity],
       metadata: {
         metricValue: Number(
           data.budgetVariance ?? data.totalMaintenanceCost ?? 0,
@@ -517,17 +672,26 @@ export class FinanceAgentService {
       metadata,
     });
 
+    // Mark dedup key in cache BEFORE saving so concurrent calls see it immediately
+    if (analysis.deduplicationKey) {
+      await this.cacheService.set(analysis.deduplicationKey, true, 86400); // 24 h
+    }
+
     const saved = await this.alertRepository.save(alert);
 
-    if (analysis.deduplicationKey) {
-      await this.cacheService.set(analysis.deduplicationKey, true, 840);
-    }
-    if (siteId)
-      await this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`);
-    if (organizationId)
-      await this.cacheService.delPattern(
-        `agent:alerts:org:${organizationId}:*`,
+    const cacheInvalidations: Promise<number>[] = [];
+    if (siteId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`),
       );
+    }
+    if (organizationId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:org:${organizationId}:*`),
+      );
+    }
+
+    await Promise.all(cacheInvalidations);
 
     this.logger.log(
       `Finance alert [${scope}] ${siteId ? `site ${siteId}` : `org ${organizationId}`}: ${analysis.message}`,

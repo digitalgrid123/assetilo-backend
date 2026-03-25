@@ -1,27 +1,22 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 
-/**
- * Shared OpenAI Service
- * ─────────────────────
- * Singleton service managing the OpenAI client.
- * Prevents multiple instances from being created (memory leak fix).
- *
- * IMPROVEMENTS:
- * 1. Single shared instance across all services
- * 2. Token usage tracking capability
- * 3. Proper error handling and logging
- * 4. Configuration centralized
- */
 @Injectable()
-export class OpenAIService {
+export class OpenAIService implements OnModuleDestroy {
   private readonly logger = new Logger(OpenAIService.name);
   private client: OpenAI;
   private totalTokensUsed = 0;
+  private isShuttingDown = false;
+  private readonly enabled: boolean;
 
   constructor(private configService: ConfigService) {
-    this.initializeClient();
+    this.enabled = !!this.configService.get<string>('OPENAI_API_KEY');
+    if (this.enabled) {
+      this.initializeClient();
+    } else {
+      this.logger.warn('OPENAI_API_KEY not set - AI features disabled');
+    }
   }
 
   private initializeClient(): void {
@@ -34,38 +29,43 @@ export class OpenAIService {
     this.logger.log('OpenAI client initialized');
   }
 
-  /**
-   * Get the shared OpenAI client instance
-   */
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
+    this.logger.log(
+      `Total tokens used before shutdown: ${this.totalTokensUsed}`,
+    );
+  }
+
   getClient(): OpenAI {
+    if (!this.enabled) {
+      throw new Error('OpenAI is not configured - set OPENAI_API_KEY');
+    }
+    if (this.isShuttingDown) {
+      throw new Error('OpenAI service is shutting down');
+    }
     return this.client;
   }
 
-  /**
-   * Track token usage across all operations
-   * @param tokens Number of tokens used
-   */
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
   trackTokenUsage(tokens: number): void {
     this.totalTokensUsed += tokens;
-    // Log every 10,000 tokens for monitoring
+
     if (this.totalTokensUsed % 10000 < tokens) {
       this.logger.log(`Total tokens used: ${this.totalTokensUsed}`);
     }
   }
 
-  /**
-   * Get cumulative token usage since service start
-   */
   getTotalTokensUsed(): number {
     return this.totalTokensUsed;
   }
 
-  /**
-   * Reset token counter (useful for analytics snapshots)
-   */
   resetTokenCounter(): number {
     const snapshot = this.totalTokensUsed;
     this.totalTokensUsed = 0;
+    this.logger.log(`Token counter reset. Previous total: ${snapshot}`);
     return snapshot;
   }
 }

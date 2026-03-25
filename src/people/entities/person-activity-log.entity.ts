@@ -38,7 +38,7 @@ export class PersonActivityLog {
   @Column()
   userId: number;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })
   user: User;
 
@@ -60,7 +60,7 @@ export class PersonActivityLog {
   @Column({ nullable: true })
   performedBy?: number;
 
-  @ManyToOne(() => User)
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'performedBy' })
   performer?: User;
 

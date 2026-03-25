@@ -27,8 +27,17 @@ export class PermissionService {
     return `user:${userId}:site:${siteId}:role`;
   }
 
+  private siteOrgCacheKey(siteId: number): string {
+    return `site:${siteId}:with-org`;
+  }
+
+  private static readonly SITE_ORG_CACHE_TTL = 300;
+
+  private static readonly ROLE_CACHE_TTL =
+    process.env.NODE_ENV === 'production' ? 60 : 300;
+
   async getSiteWithOrg(siteId: number): Promise<Site> {
-    const cacheKey = `site:${siteId}:with-org`;
+    const cacheKey = this.siteOrgCacheKey(siteId);
     const cached = await this.cacheService.get<Site>(cacheKey);
     if (cached) return cached;
 
@@ -41,7 +50,11 @@ export class PermissionService {
       throw new NotFoundException('Site not found');
     }
 
-    await this.cacheService.set(cacheKey, site, 3600);
+    await this.cacheService.set(
+      cacheKey,
+      site,
+      PermissionService.SITE_ORG_CACHE_TTL,
+    );
     return site;
   }
 
@@ -54,7 +67,11 @@ export class PermissionService {
     const site = await this.getSiteWithOrg(siteId);
 
     if (site.organization.createdBy === userId) {
-      await this.cacheService.set(cacheKey, SiteMemberRole.SUPERADMIN, 300);
+      await this.cacheService.set(
+        cacheKey,
+        SiteMemberRole.SUPERADMIN,
+        PermissionService.ROLE_CACHE_TTL,
+      );
       return SiteMemberRole.SUPERADMIN;
     }
 
@@ -70,7 +87,11 @@ export class PermissionService {
       throw new ForbiddenException('User is not a member of this site');
     }
 
-    await this.cacheService.set(cacheKey, member.role, 300);
+    await this.cacheService.set(
+      cacheKey,
+      member.role,
+      PermissionService.ROLE_CACHE_TTL,
+    );
     return member.role;
   }
 
@@ -113,5 +134,9 @@ export class PermissionService {
 
   async invalidateUserRoleCache(userId: number, siteId: number): Promise<void> {
     await this.cacheService.del(this.userRoleCacheKey(userId, siteId));
+  }
+
+  async invalidateSiteCache(siteId: number): Promise<void> {
+    await this.cacheService.del(this.siteOrgCacheKey(siteId));
   }
 }

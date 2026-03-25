@@ -3,9 +3,10 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Site } from '../entities/site.entity';
 import { Organization } from '../entities/organization.entity';
 import {
@@ -69,6 +70,8 @@ export interface UserRoleData {
 
 @Injectable()
 export class SiteService {
+  private readonly logger = new Logger(SiteService.name);
+
   constructor(
     @InjectRepository(Site)
     private siteRepository: Repository<Site>,
@@ -81,6 +84,7 @@ export class SiteService {
     private emailService: EmailService,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
     private permissionService: PermissionService,
+    private readonly dataSource: DataSource,
   ) {}
 
   private generateInvitationToken(): string {
@@ -167,20 +171,18 @@ export class SiteService {
   ): Promise<boolean> {
     const site = await this.siteRepository.findOne({
       where: { id: siteId },
-      relations: ['organization'], // ← Explicitly load
+      relations: ['organization'],
     });
 
     if (!site) return false;
 
-    // Check if org owner
     if (site.organization.createdBy === userId) return true;
 
-    // Check site membership with explicit status check
     const member = await this.siteMemberRepository.findOne({
       where: {
         siteId,
         userId,
-        status: InvitationStatus.ACTIVE, // ← Must be ACTIVE
+        status: InvitationStatus.ACTIVE,
       },
       relations: ['site', 'site.organization'],
     });
@@ -244,24 +246,41 @@ export class SiteService {
 
     await this.siteMemberRepository.save(siteMember);
 
-    // ====== SEED DEFAULT ATTRIBUTES ======
     try {
       await this.defaultAttributesSeeder.seedAllDefaults(
         savedSite.id,
         organizationId,
         userId,
       );
-      console.log(
-        `[SiteService] Default attributes seeded for site ${savedSite.id}`,
-      );
+      this.logger.log(`Default attributes seeded for site ${savedSite.id}`);
     } catch (error) {
-      console.error(
-        `[SiteService] Error seeding default attributes for site ${savedSite.id}:`,
-        error,
+      this.logger.error(
+        `Error seeding default attributes for site ${savedSite.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
       );
-      // Don't throw - allow site creation to succeed even if seeding fails
+      try {
+        await this.siteMemberRepository.remove(siteMember);
+        await this.siteRepository.remove(savedSite);
+        this.logger.log(
+          `Rolled back site ${savedSite.id} creation due to seeding failure`,
+        );
+      } catch (rollbackError) {
+        this.logger.error(
+          `Failed to rollback site creation: ${
+            rollbackError instanceof Error
+              ? rollbackError.message
+              : String(rollbackError)
+          }`,
+        );
+      }
+      throw new Error(
+        `Failed to initialize site: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        { cause: error },
+      );
     }
-    // ======================================
 
     return {
       message: 'Site created successfully',
@@ -305,7 +324,6 @@ export class SiteService {
       );
     }
 
-    // Select specific fields if requested
     if (fields) {
       const allowedFields = ['id', 'name', 'iconColor', 'systemCode'];
       const requestedFields = fields.split(',').map((f) => f.trim());
@@ -318,10 +336,8 @@ export class SiteService {
       }
     }
 
-    // Order by createdAt descending to show latest first
     query = query.orderBy('site.createdAt', 'DESC');
 
-    // Check if pagination parameters are provided
     const shouldPaginate = page !== undefined && limit !== undefined;
 
     if (shouldPaginate) {
@@ -349,7 +365,6 @@ export class SiteService {
       };
     }
 
-    // No pagination - return all sites
     const sites = await query.getMany();
     return { sites };
   }
@@ -406,6 +421,7 @@ export class SiteService {
       site.postalCode = updateSiteDto.postalCode;
 
     await this.siteRepository.save(site);
+    await this.permissionService.invalidateSiteCache(siteId);
 
     return {
       message: 'Site updated successfully',
@@ -461,60 +477,85 @@ export class SiteService {
     const invitations: SiteMember[] = [];
     const skippedEmails: Array<{ email: string; reason: string }> = [];
 
-    for (const email of inviteUsersDto.emails) {
-      if (!this.isValidEmail(email)) {
-        skippedEmails.push({ email, reason: 'Invalid email format' });
-        continue;
-      }
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction('SERIALIZABLE');
 
-      const existingMember = await this.siteMemberRepository.findOne({
-        where: { siteId, email },
-      });
-
-      if (existingMember) {
-        if (existingMember.status === InvitationStatus.ACTIVE) {
-          skippedEmails.push({ email, reason: 'Already a member' });
-        } else if (existingMember.status === InvitationStatus.PENDING) {
-          skippedEmails.push({ email, reason: 'Already invited' });
-        } else if (existingMember.status === InvitationStatus.REJECTED) {
-          skippedEmails.push({
-            email,
-            reason: 'Previously rejected invitation',
-          });
+    try {
+      for (const email of inviteUsersDto.emails) {
+        if (!this.isValidEmail(email)) {
+          skippedEmails.push({ email, reason: 'Invalid email format' });
+          continue;
         }
-        continue;
+
+        const existingMember = await queryRunner.manager.findOne(SiteMember, {
+          where: { siteId, email },
+        });
+
+        if (existingMember) {
+          if (existingMember.status === InvitationStatus.ACTIVE) {
+            skippedEmails.push({ email, reason: 'Already a member' });
+          } else if (existingMember.status === InvitationStatus.PENDING) {
+            skippedEmails.push({ email, reason: 'Already invited' });
+          } else if (existingMember.status === InvitationStatus.REJECTED) {
+            skippedEmails.push({
+              email,
+              reason: 'Previously rejected invitation',
+            });
+          }
+          continue;
+        }
+
+        const user = await this.userRepository.findOne({
+          where: { email },
+        });
+
+        const invitationToken = this.generateInvitationToken();
+        const invitationTokenExpiry = new Date();
+        invitationTokenExpiry.setDate(invitationTokenExpiry.getDate() + 7);
+
+        const siteMember = this.siteMemberRepository.create({
+          siteId,
+          userId: user?.id || null,
+          email,
+          role: inviteUsersDto.role,
+          status: InvitationStatus.PENDING,
+          invitedBy: userId,
+          invitationToken,
+          invitationTokenExpiry,
+        });
+
+        await queryRunner.manager.save(siteMember);
+        invitations.push(siteMember);
       }
 
-      const user = await this.userRepository.findOne({
-        where: { email },
-      });
-
-      const invitationToken = this.generateInvitationToken();
-      const invitationTokenExpiry = new Date();
-      invitationTokenExpiry.setDate(invitationTokenExpiry.getDate() + 7);
-
-      const siteMember = this.siteMemberRepository.create({
-        siteId,
-        userId: user?.id || null,
-        email,
-        role: inviteUsersDto.role,
-        status: InvitationStatus.PENDING,
-        invitedBy: userId,
-        invitationToken,
-        invitationTokenExpiry,
-      });
-
-      await this.siteMemberRepository.save(siteMember);
-      invitations.push(siteMember);
-
-      await this.emailService.sendSiteInvitation(
-        email,
-        site,
-        inviteUsersDto.role,
-        invitationToken,
-        inviter?.name || inviter?.email,
-      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
     }
+
+    await Promise.allSettled(
+      invitations.map((inv) =>
+        this.emailService
+          .sendSiteInvitation(
+            inv.email,
+            site,
+            inviteUsersDto.role,
+            inv.invitationToken!,
+            inviter?.name || inviter?.email,
+          )
+          .catch((err: unknown) => {
+            this.logger.warn(
+              `Failed to send invitation email to ${inv.email}: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            );
+          }),
+      ),
+    );
 
     return {
       message: `Invitations sent to ${invitations.length} user(s)`,
@@ -957,16 +998,8 @@ export class SiteService {
     userId: number,
   ): Promise<{
     message: string;
-    site: {
-      id: number;
-      name: string;
-      systemCode: string;
-    };
-    organization: {
-      id: number;
-      name: string;
-      slug: string;
-    };
+    site: { id: number; name: string; systemCode: string };
+    organization: { id: number; name: string; slug: string };
     role: string;
   }> {
     const invitation = await this.siteMemberRepository.findOne({
@@ -1124,7 +1157,7 @@ export class SiteService {
 
     invitation.status = InvitationStatus.REJECTED;
     await this.siteMemberRepository.save(invitation);
-
+    // production log aggregators but don't break the rejection flow
     if (invitation.inviter && invitation.inviter.email) {
       try {
         await this.emailService.sendInvitationRejectionNotification(
@@ -1134,7 +1167,11 @@ export class SiteService {
           user.name,
         );
       } catch (error) {
-        console.error('Failed to send rejection notification:', error);
+        this.logger.warn(
+          `Failed to send rejection notification to ${invitation.inviter.email}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
     }
 
@@ -1223,7 +1260,6 @@ export class SiteService {
 
     invitation.status = InvitationStatus.REJECTED;
     await this.siteMemberRepository.save(invitation);
-
     if (invitation.inviter && invitation.inviter.email) {
       try {
         const invitedUser = await this.userRepository.findOne({
@@ -1237,7 +1273,11 @@ export class SiteService {
           invitedUser?.name,
         );
       } catch (error) {
-        console.error('Failed to send rejection notification:', error);
+        this.logger.warn(
+          `Failed to send rejection notification to ${invitation.inviter.email}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
     }
 
@@ -1271,7 +1311,6 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    // Check if user is in this site (any status) OR is org owner
     const member = site.members?.find((m) => m.userId === userId);
     const isOrgOwner = site.organization?.createdBy === userId;
 

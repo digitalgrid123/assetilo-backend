@@ -16,4 +16,3 @@ export const validationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
   JWT_EXPIRES_IN_SECONDS: Joi.number().integer().min(60).default(900),
 });
-

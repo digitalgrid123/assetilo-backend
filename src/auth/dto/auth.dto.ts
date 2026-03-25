@@ -13,7 +13,7 @@ export class EmailAuthDto {
 
   @IsOptional()
   @IsString()
-  slug?: string; // Optional slug for organization-specific login
+  slug?: string;
 }
 
 export class VerifyCodeDto {
@@ -28,7 +28,7 @@ export class VerifyCodeDto {
 
   @IsOptional()
   @IsString()
-  slug?: string; // Optional slug for organization-specific verification
+  slug?: string;
 }
 
 export class GoogleAuthDto {
@@ -38,5 +38,5 @@ export class GoogleAuthDto {
 
   @IsOptional()
   @IsString()
-  slug?: string; // Optional slug for organization-specific login
+  slug?: string;
 }

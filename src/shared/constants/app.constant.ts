@@ -1,17 +1,3 @@
-/**
- * Application-wide Constants
- * Centralized constants used across multiple modules
- */
-
-/**
- * GLOBAL_SITE_ID: Special marker for "global" context (not scoped to a site)
- * Used in chat sessions, insights, and other context-specific operations
- *
- * Using -1 instead of null for better type safety and clarity:
- * - null normally means "no value" / "missing data"
- * - -1 explicitly means "global context"
- * - Prevents confusion with optional fields
- */
 export const GLOBAL_SITE_ID = -1;
 
 /**

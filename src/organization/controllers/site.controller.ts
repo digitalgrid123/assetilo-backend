@@ -62,10 +62,6 @@ export class SiteController {
     );
   }
 
-  /**
-   * Get current user's role in a site
-   * Route: GET /organizations/{orgId}/sites/{siteId}/my-role
-   */
   @UseGuards(JwtAuthGuard)
   @Get(':organizationId/sites/:siteId/my-role')
   async getMyRole(
@@ -217,14 +213,6 @@ export class SiteController {
   }
 }
 
-/**
- * INVITATION CONTROLLER
- * Handles invitation endpoints (token-based)
- * - Get invitation details (public)
- * - Verify invitation for user (protected)
- * - Accept invitation (protected)
- * - Reject invitation (protected)
- */
 @Controller('invite')
 export class InvitationController {
   constructor(private readonly siteService: SiteService) {}

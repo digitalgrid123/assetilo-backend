@@ -3,15 +3,15 @@ import {
   IsNotEmpty,
   MaxLength,
   IsOptional,
-  IsNumber,
+  IsInt,
   Min,
   Max,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateChatSessionDto {
-  @IsNumber()
-  @IsOptional() // ← CHANGED: Make optional for global chat
+  @IsInt()
+  @IsOptional()
   @Type(() => Number)
   siteId?: number;
 
@@ -26,6 +26,11 @@ export class SendMessageDto {
   @IsNotEmpty()
   @MaxLength(2000)
   content: string;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  siteId?: number;
 }
 
 export class UpdateSessionDto {
@@ -36,18 +41,18 @@ export class UpdateSessionDto {
 }
 
 export class GetSessionsDto {
-  @IsNumber()
-  @IsOptional() // ← CHANGED: Make optional for global queries
+  @IsInt()
+  @IsOptional()
   @Type(() => Number)
   siteId?: number;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Type(() => Number)
   page?: number = 1;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Max(100)
@@ -60,16 +65,21 @@ export class GetSessionsDto {
 }
 
 export class GetMessagesDto {
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Type(() => Number)
   page?: number = 1;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Max(100)
   @Type(() => Number)
   limit?: number = 50;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  siteId?: number;
 }

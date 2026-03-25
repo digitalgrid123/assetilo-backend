@@ -1,4 +1,3 @@
-// src/insight/dto/agent-alert.dto.ts
 import {
   IsEnum,
   IsNumber,
@@ -17,13 +16,11 @@ import {
 } from '../entities/agent-alert.entity';
 
 export class GetAgentAlertsDto {
-  // For site-specific alerts
   @IsNumber()
   @IsOptional()
   @Type(() => Number)
   siteId?: number;
 
-  // For global/org-level alerts
   @IsNumber()
   @IsOptional()
   @Type(() => Number)
@@ -67,7 +64,6 @@ export class DismissAlertDto {
 }
 
 export class RunAgentDto {
-  // Provide either siteId (site-specific) or organizationId (global)
   @IsNumber()
   @IsOptional()
   @Type(() => Number)

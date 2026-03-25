@@ -35,6 +35,7 @@ enum AttributeType {
   CATEGORY = 'CATEGORY',
   DEPARTMENT = 'DEPARTMENT',
 }
+const SYSTEM_CODE_MAX_RETRIES = 1000;
 
 interface CreateLocationDto {
   name: string;
@@ -177,7 +178,7 @@ export class GlobalAttributesService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(SiteMember)
     private siteMemberRepository: Repository<SiteMember>,
-    @InjectRepository(Asset) // <-- ADD THIS
+    @InjectRepository(Asset)
     private assetRepository: Repository<Asset>,
     private defaultAttributesSeeder: DefaultAttributesSeeder,
     private readonly cacheService: CacheService,
@@ -309,24 +310,17 @@ export class GlobalAttributesService {
       .toUpperCase();
 
     const typePrefix = this.getAttributeTypePrefix(attributeType);
-
-    let counter = 1;
-    let systemCode = `${orgInitials}-${typePrefix}-${counter}`;
-
-    let exists = true;
     const repository = this.getRepositoryByType(attributeType);
 
-    while (exists) {
+    for (let counter = 1; counter <= SYSTEM_CODE_MAX_RETRIES; counter++) {
+      const systemCode = `${orgInitials}-${typePrefix}-${counter}`;
       const found = await repository.findOne({ where: { systemCode } });
-      exists = !!found;
-
-      if (exists) {
-        counter++;
-        systemCode = `${orgInitials}-${typePrefix}-${counter}`;
-      }
+      if (!found) return systemCode;
     }
 
-    return systemCode;
+    throw new ConflictException(
+      `Unable to generate unique system code for ${attributeType} after ${SYSTEM_CODE_MAX_RETRIES} attempts.`,
+    );
   }
 
   private getAttributeTypePrefix(type: AttributeType): string {
@@ -365,7 +359,6 @@ export class GlobalAttributesService {
     return repos[type];
   }
 
-  // ===== GET ALL ATTRIBUTES (CONSOLIDATED ENDPOINT) =====
   async getAllAttributes(
     userId: number,
     siteId: number,
@@ -435,7 +428,6 @@ export class GlobalAttributesService {
     };
   }
 
-  // ===== LOCATIONS =====
   async createLocation(userId: number, createLocationDto: CreateLocationDto) {
     await this.validateUserAccessToSites(userId, createLocationDto.siteIds);
 
@@ -482,7 +474,6 @@ export class GlobalAttributesService {
     });
 
     const locationsToSave = await Promise.all(locationPromises);
-
     const createdLocations =
       await this.locationRepository.save(locationsToSave);
 
@@ -542,7 +533,6 @@ export class GlobalAttributesService {
     locationId: number,
     updateLocationDto: UpdateLocationDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -579,7 +569,6 @@ export class GlobalAttributesService {
   }
 
   async deleteLocation(userId: number, siteId: number, locationId: number) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -597,7 +586,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Location not found');
     }
 
-    // Check if any assets reference this location
     const assetCount = await this.assetRepository.count({
       where: { locationId },
     });
@@ -717,7 +705,6 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateComplianceStatusDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -765,7 +752,6 @@ export class GlobalAttributesService {
     siteId: number,
     statusId: number,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -783,7 +769,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Compliance status not found');
     }
 
-    // Check if any assets reference this compliance status
     const assetCount = await this.assetRepository.count({
       where: { complianceStatusId: statusId },
     });
@@ -902,7 +887,6 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateHealthStatusDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -944,7 +928,6 @@ export class GlobalAttributesService {
   }
 
   async deleteHealthStatus(userId: number, siteId: number, statusId: number) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -962,7 +945,6 @@ export class GlobalAttributesService {
       throw new NotFoundException('Health status not found');
     }
 
-    // Check if any assets reference this health status
     const assetCount = await this.assetRepository.count({
       where: { healthStatusId: statusId },
     });
@@ -1077,7 +1059,6 @@ export class GlobalAttributesService {
     stateId: number,
     updateDto: UpdateAssetStateDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1119,7 +1100,6 @@ export class GlobalAttributesService {
   }
 
   async deleteAssetState(userId: number, siteId: number, stateId: number) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1139,7 +1119,6 @@ export class GlobalAttributesService {
       throw new ForbiddenException('Default asset states cannot be deleted');
     }
 
-    // Check if any assets reference this asset state
     const assetCount = await this.assetRepository.count({
       where: { assetStateId: stateId },
     });
@@ -1287,7 +1266,6 @@ export class GlobalAttributesService {
     criticalityId: number,
     updateDto: UpdateCriticalityDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1331,7 +1309,6 @@ export class GlobalAttributesService {
     siteId: number,
     criticalityId: number,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1347,7 +1324,6 @@ export class GlobalAttributesService {
 
     if (!criticality) throw new NotFoundException('Criticality not found');
 
-    // Check if any assets reference this criticality
     const assetCount = await this.assetRepository.count({
       where: { criticalityId },
     });
@@ -1461,7 +1437,6 @@ export class GlobalAttributesService {
     categoryId: number,
     updateDto: UpdateCategoryDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1499,7 +1474,6 @@ export class GlobalAttributesService {
   }
 
   async deleteCategory(userId: number, siteId: number, categoryId: number) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1515,7 +1489,6 @@ export class GlobalAttributesService {
 
     if (!category) throw new NotFoundException('Category not found');
 
-    // Check if any assets reference this category
     const assetCount = await this.assetRepository.count({
       where: { categoryId },
     });
@@ -1629,7 +1602,6 @@ export class GlobalAttributesService {
     departmentId: number,
     updateDto: UpdateDepartmentDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1667,7 +1639,6 @@ export class GlobalAttributesService {
   }
 
   async deleteDepartment(userId: number, siteId: number, departmentId: number) {
-    await this.permissionService.checkUserRole(userId, siteId);
     const role = await this.permissionService.checkUserRole(userId, siteId);
 
     if (
@@ -1683,7 +1654,6 @@ export class GlobalAttributesService {
 
     if (!department) throw new NotFoundException('Department not found');
 
-    // Check if any assets reference this department
     const assetCount = await this.assetRepository.count({
       where: { departmentId },
     });

@@ -42,29 +42,21 @@ import 'winston-daily-rotate-file';
     }),
 
     WinstonModule.forRoot({
+      level: 'debug',
       transports: [
         new winston.transports.Console({
+          level: 'debug',
           format: winston.format.combine(
             winston.format.timestamp(),
-            winston.format.colorize(),
             winston.format.printf(
               ({ timestamp, level, message, context, trace }) => {
                 return `${timestamp as string} [${context as string}] ${level}: ${message as string}${trace ? `\n${trace as string}` : ''}`;
               },
             ),
+            winston.format.colorize({ all: true }),
           ),
         }),
-        new winston.transports.DailyRotateFile({
-          dirname: 'logs',
-          filename: 'application-%DATE%.log',
-          datePattern: 'YYYY-MM-DD',
-          maxSize: '20m',
-          maxFiles: '14d',
-          format: winston.format.combine(
-            winston.format.timestamp(),
-            winston.format.json(),
-          ),
-        }),
+
         new winston.transports.DailyRotateFile({
           dirname: 'logs',
           filename: 'error-%DATE%.log',

@@ -30,6 +30,8 @@ import { FinanceAgentService } from './agents/finance-agent.service';
 import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { CacheService } from '../cache/cache.service';
 import { PermissionService } from '../shared/services/permission.service';
+import { ComplianceAgentService } from './agents/compliance-agent.service';
+import { Site } from '../organization/entities/site.entity';
 
 interface JwtRequest extends ExpressRequest {
   user: { id: number };
@@ -42,14 +44,15 @@ export class InsightController {
     private readonly insightService: InsightService,
     @InjectRepository(AgentAlert)
     private readonly alertRepository: Repository<AgentAlert>,
+    @InjectRepository(Site)
+    private readonly siteRepository: Repository<Site>,
     private readonly cacheService: CacheService,
     private readonly healthAgentService: HealthAgentService,
     private readonly financeAgentService: FinanceAgentService,
     private readonly utilizationAgentService: UtilizationAgentService,
     private readonly permissionService: PermissionService,
+    private readonly complianceAgentService: ComplianceAgentService,
   ) {}
-
-  // ─── Dashboard endpoints ──────────────────────────────────────────────────────
 
   @Get('dashboard/global/organizations/:organizationId')
   async getGlobalDashboard(
@@ -66,8 +69,6 @@ export class InsightController {
   ) {
     return this.insightService.getSiteDashboard(req.user.id, siteId);
   }
-
-  // ─── Site trend endpoints ──────────────────────────────────────────────────────
 
   @Get('trends/total-assets/site/:siteId')
   async getTotalAssetsTrend(
@@ -159,8 +160,6 @@ export class InsightController {
     );
   }
 
-  // ─── Global trend endpoints ───────────────────────────────────────────────────
-
   @Get('trends/total-assets/organization/:organizationId')
   async getGlobalTotalAssetsTrend(
     @Request() req: JwtRequest,
@@ -251,16 +250,6 @@ export class InsightController {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════════
-  // AGENT ENDPOINTS
-  // ═══════════════════════════════════════════════════════════════
-
-  /**
-   * Get alerts — supports both site-scoped and global (org-scoped) queries.
-   *
-   * Site-scoped:   GET /insights/agents/alerts?siteId=1
-   * Global:        GET /insights/agents/alerts?organizationId=1&scope=global
-   */
   @Get('agents/alerts')
   async getAgentAlerts(
     @Request() req: JwtRequest,
@@ -272,7 +261,6 @@ export class InsightController {
       );
     }
 
-    // Access check
     if (dto.siteId) {
       await this.permissionService.checkUserRole(req.user.id, dto.siteId);
     } else {
@@ -298,7 +286,6 @@ export class InsightController {
       )
       .digest('hex');
 
-    // Separate cache keys for site vs global
     const cacheKey = dto.siteId
       ? AGENT_CACHE_KEYS.ALERT_LIST(dto.siteId, page, limit, filterHash)
       : AGENT_CACHE_KEYS.ALERT_LIST_GLOBAL(
@@ -318,20 +305,17 @@ export class InsightController {
       .leftJoinAndSelect('alert.asset', 'asset')
       .leftJoinAndSelect('alert.site', 'site');
 
-    // Scope the query
     if (dto.siteId) {
       query = query.where('alert.siteId = :siteId', { siteId: dto.siteId });
     } else {
-      // For global: return org-level alerts AND all site-level alerts within the org
       query = query
-        .leftJoin('site', 's', 's.id = alert.siteId')
+        .leftJoin('alert.site', 's')
         .where(
           '(alert.organizationId = :organizationId OR s.organizationId = :organizationId)',
           { organizationId: dto.organizationId },
         );
     }
 
-    // Optional filters
     if (dto.scope) {
       query = query.andWhere('alert.scope = :scope', { scope: dto.scope });
     }
@@ -387,7 +371,6 @@ export class InsightController {
 
     if (!alert) throw new BadRequestException('Alert not found');
 
-    // Check access based on scope
     if (alert.siteId) {
       await this.permissionService.checkUserRole(req.user.id, alert.siteId);
     } else if (alert.organizationId) {
@@ -452,25 +435,25 @@ export class InsightController {
     return { message: 'Alert acknowledged successfully', alert };
   }
 
-  /**
-   * Run agent — supports site-specific or organization-wide.
-   *
-   * Site:   POST /insights/agents/run/health/site/1
-   * Global: POST /insights/agents/run/health/organization/1
-   */
   @Post('agents/run/:agentType/site/:siteId')
   async runAgentForSite(
     @Request() req: JwtRequest,
     @Param('agentType') agentType: string,
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
+    const site = await this.siteRepository.findOne({
+      where: { id: siteId },
+      select: ['id', 'name', 'organizationId'],
+    });
+
+    if (!site) {
+      throw new BadRequestException('Site not found');
+    }
     await this.permissionService.checkUserRole(req.user.id, siteId);
 
     const alerts = await this.dispatchSiteAgent(agentType, siteId);
-
     return {
-      message: `${agentType} agent completed site analysis`,
-      scope: AlertScope.SITE,
+      message: `${agentType} agent completed analysis`,
       agentType,
       siteId,
       alertsGenerated: alerts.length,
@@ -501,12 +484,6 @@ export class InsightController {
     };
   }
 
-  /**
-   * Agent status — site or org level.
-   *
-   * Site:   GET /insights/agents/status/site/1
-   * Global: GET /insights/agents/status/organization/1
-   */
   @Get('agents/status/site/:siteId')
   async getAgentStatusForSite(
     @Request() req: JwtRequest,
@@ -556,8 +533,6 @@ export class InsightController {
     return this.buildSiteAgentStatus(siteId);
   }
 
-  // ─── Private helpers ──────────────────────────────────────────────────────────
-
   private async dispatchSiteAgent(
     agentType: string,
     siteId: number,
@@ -569,9 +544,11 @@ export class InsightController {
         return this.financeAgentService.analyzeSiteFinances(siteId);
       case 'utilization':
         return this.utilizationAgentService.analyzeSiteUtilization(siteId);
+      case 'compliance':
+        return this.complianceAgentService.analyzeSiteCompliance(siteId);
       default:
         throw new BadRequestException(
-          'Invalid agent type. Use: health, finance, or utilization',
+          'Invalid agent type. Use: health, finance, utilization, or compliance',
         );
     }
   }
@@ -593,129 +570,151 @@ export class InsightController {
         return this.utilizationAgentService.analyzeOrganizationUtilization(
           organizationId,
         );
+      case 'compliance':
+        return this.complianceAgentService.analyzeOrganizationCompliance(
+          organizationId,
+        );
       default:
         throw new BadRequestException(
-          'Invalid agent type. Use: health, finance, or utilization',
+          'Invalid agent type. Use: health, finance, utilization, or compliance',
         );
     }
   }
 
   private async buildSiteAgentStatus(siteId: number) {
-    const [healthLastRun, financeLastRun, utilizationLastRun] =
-      await Promise.all([
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN(AgentType.HEALTH, siteId),
-        ),
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN(AgentType.FINANCE, siteId),
-        ),
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN(AgentType.UTILIZATION, siteId),
-        ),
-      ]);
-
-    const [healthAlerts, financeAlerts, utilizationAlerts] = await Promise.all([
-      this.alertRepository.count({
-        where: {
-          siteId,
-          agentType: AgentType.HEALTH,
-          status: AlertStatus.ACTIVE,
-        },
-      }),
-      this.alertRepository.count({
-        where: {
-          siteId,
-          agentType: AgentType.FINANCE,
-          status: AlertStatus.ACTIVE,
-        },
-      }),
-      this.alertRepository.count({
-        where: {
-          siteId,
-          agentType: AgentType.UTILIZATION,
-          status: AlertStatus.ACTIVE,
-        },
-      }),
+    const [
+      healthLastRun,
+      financeLastRun,
+      utilizationLastRun,
+      complianceLastRun,
+    ] = await Promise.all([
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN(AgentType.HEALTH, siteId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN(AgentType.FINANCE, siteId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN(AgentType.UTILIZATION, siteId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN(AgentType.COMPLIANCE, siteId),
+      ),
     ]);
+
+    interface AlertCountRow {
+      agentType: string;
+      count: string;
+    }
+
+    const activeAlertCounts = await this.alertRepository
+      .createQueryBuilder('alert')
+      .select('alert.agentType', 'agentType')
+      .addSelect('COUNT(*)', 'count')
+      .where('alert.siteId = :siteId', { siteId })
+      .andWhere('alert.status = :status', { status: AlertStatus.ACTIVE })
+      .groupBy('alert.agentType')
+      .getRawMany<AlertCountRow>();
+
+    const countMap = new Map(
+      activeAlertCounts.map((r) => [r.agentType, parseInt(r.count, 10)]),
+    );
 
     return {
       siteId,
       scope: AlertScope.SITE,
       agents: {
-        health: { lastRun: healthLastRun || null, activeAlerts: healthAlerts },
+        health: {
+          lastRun: healthLastRun || null,
+          activeAlerts: countMap.get(AgentType.HEALTH) ?? 0,
+        },
         finance: {
           lastRun: financeLastRun || null,
-          activeAlerts: financeAlerts,
+          activeAlerts: countMap.get(AgentType.FINANCE) ?? 0,
         },
         utilization: {
           lastRun: utilizationLastRun || null,
-          activeAlerts: utilizationAlerts,
+          activeAlerts: countMap.get(AgentType.UTILIZATION) ?? 0,
+        },
+        compliance: {
+          lastRun: complianceLastRun || null,
+          activeAlerts: countMap.get(AgentType.COMPLIANCE) ?? 0,
         },
       },
-      totalActiveAlerts: healthAlerts + financeAlerts + utilizationAlerts,
+      totalActiveAlerts:
+        (countMap.get(AgentType.HEALTH) ?? 0) +
+        (countMap.get(AgentType.FINANCE) ?? 0) +
+        (countMap.get(AgentType.UTILIZATION) ?? 0) +
+        (countMap.get(AgentType.COMPLIANCE) ?? 0),
     };
   }
 
   private async buildOrgAgentStatus(organizationId: number) {
-    const [healthLastRun, financeLastRun, utilizationLastRun] =
-      await Promise.all([
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.HEALTH, organizationId),
-        ),
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.FINANCE, organizationId),
-        ),
-        this.cacheService.get(
-          AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(
-            AgentType.UTILIZATION,
-            organizationId,
-          ),
-        ),
-      ]);
-
-    // Count org-level (global scope) alerts
-    const [healthAlerts, financeAlerts, utilizationAlerts] = await Promise.all([
-      this.alertRepository.count({
-        where: {
-          organizationId,
-          agentType: AgentType.HEALTH,
-          status: AlertStatus.ACTIVE,
-          scope: AlertScope.GLOBAL,
-        },
-      }),
-      this.alertRepository.count({
-        where: {
-          organizationId,
-          agentType: AgentType.FINANCE,
-          status: AlertStatus.ACTIVE,
-          scope: AlertScope.GLOBAL,
-        },
-      }),
-      this.alertRepository.count({
-        where: {
-          organizationId,
-          agentType: AgentType.UTILIZATION,
-          status: AlertStatus.ACTIVE,
-          scope: AlertScope.GLOBAL,
-        },
-      }),
+    const [
+      healthLastRun,
+      financeLastRun,
+      utilizationLastRun,
+      complianceLastRun,
+    ] = await Promise.all([
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.HEALTH, organizationId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.FINANCE, organizationId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.UTILIZATION, organizationId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.COMPLIANCE, organizationId),
+      ),
     ]);
+
+    interface AlertCountRow {
+      agentType: string;
+      count: string;
+    }
+
+    const activeAlertCounts = await this.alertRepository
+      .createQueryBuilder('alert')
+      .select('alert.agentType', 'agentType')
+      .addSelect('COUNT(*)', 'count')
+      .where('alert.organizationId = :organizationId', { organizationId })
+      .andWhere('alert.status = :status', { status: AlertStatus.ACTIVE })
+      .andWhere('alert.scope = :scope', { scope: AlertScope.GLOBAL })
+      .groupBy('alert.agentType')
+      .getRawMany<AlertCountRow>();
+
+    const countMap = new Map(
+      activeAlertCounts.map((r) => [r.agentType, parseInt(r.count, 10)]),
+    );
 
     return {
       organizationId,
       scope: AlertScope.GLOBAL,
       agents: {
-        health: { lastRun: healthLastRun || null, activeAlerts: healthAlerts },
+        health: {
+          lastRun: healthLastRun || null,
+          activeAlerts: countMap.get(AgentType.HEALTH) ?? 0,
+        },
         finance: {
           lastRun: financeLastRun || null,
-          activeAlerts: financeAlerts,
+          activeAlerts: countMap.get(AgentType.FINANCE) ?? 0,
         },
         utilization: {
           lastRun: utilizationLastRun || null,
-          activeAlerts: utilizationAlerts,
+          activeAlerts: countMap.get(AgentType.UTILIZATION) ?? 0,
+        },
+        compliance: {
+          lastRun: complianceLastRun || null,
+          activeAlerts: countMap.get(AgentType.COMPLIANCE) ?? 0,
         },
       },
-      totalActiveAlerts: healthAlerts + financeAlerts + utilizationAlerts,
+      totalActiveAlerts:
+        (countMap.get(AgentType.HEALTH) ?? 0) +
+        (countMap.get(AgentType.FINANCE) ?? 0) +
+        (countMap.get(AgentType.UTILIZATION) ?? 0) +
+        (countMap.get(AgentType.COMPLIANCE) ?? 0),
     };
   }
 }

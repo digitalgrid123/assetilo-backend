@@ -12,10 +12,9 @@ import { User } from '../../auth/entities/user.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
 
-// Location Entity
 @Entity('locations')
 @Index(['siteId', 'name'], { unique: true })
-@Index(['systemCode'], { unique: true })
+@Index(['siteId', 'systemCode'], { unique: true })
 export class Location {
   @PrimaryGeneratedColumn()
   id: number;

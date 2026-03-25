@@ -61,7 +61,6 @@ export class ChatMessage {
   @CreateDateColumn()
   createdAt: Date;
 
-  // Relations
   @ManyToOne(() => ChatSession, (session) => session.messages, {
     onDelete: 'CASCADE',
   })

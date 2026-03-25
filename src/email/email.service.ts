@@ -29,7 +29,6 @@ export class EmailService implements OnModuleInit {
         '⚠️ SMTP configuration incomplete (SMTP_HOST / SMTP_USER / SMTP_PASSWORD). ' +
         'Email sending is disabled.';
 
-      // ✅ FIXED: In production, throw error to prevent silent failures
       if (isProduction) {
         this.logger.error(
           '❌ CRITICAL: Email service required in production but not configured',
@@ -40,7 +39,7 @@ export class EmailService implements OnModuleInit {
       }
 
       this.logger.warn(errorMsg);
-      return; // transporter stays null; ensureTransporter() will throw if called
+      return;
     }
 
     this.transporter = nodemailer.createTransport({
@@ -48,35 +47,27 @@ export class EmailService implements OnModuleInit {
       port: parseInt(process.env.SMTP_PORT || '587', 10),
       secure: process.env.SMTP_SECURE === 'true',
       auth: { user, pass },
-      // ✅ FIXED: Add connection timeouts
       connectionTimeout: 5000,
       socketTimeout: 5000,
     });
 
-    // Verify connection at startup — catch misconfiguration early
     try {
       await this.transporter.verify();
-      this.logger.log('✅ SMTP connection verified successfully');
+      this.logger.log('SMTP connection verified successfully');
     } catch (err) {
       const errorMsg =
         `⚠️ SMTP connection verification failed: ${(err as Error).message}. ` +
         'Check SMTP credentials and host.';
 
-      // ✅ FIXED: In production, throw error to prevent silent failures
       if (isProduction) {
         this.logger.error('❌ CRITICAL: ' + errorMsg);
         throw new Error('SMTP verification failed', { cause: err });
       }
 
       this.logger.warn(errorMsg);
-      // Don't throw in dev — app can still start; only email sending will fail
     }
   }
 
-  /**
-   * Guard method — throws a clear error if SMTP is not configured.
-   * Prevents cryptic "Cannot read property of null" errors downstream.
-   */
   private ensureTransporter(): Transporter {
     if (!this.transporter) {
       throw new Error(

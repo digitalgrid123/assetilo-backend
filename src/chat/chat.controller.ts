@@ -47,10 +47,6 @@ export class ChatController {
     return userId;
   }
 
-  /**
-   * Create new chat session
-   * POST /chat/sessions
-   */
   @Post('sessions')
   async createSession(
     @Request() req: AuthRequest,
@@ -64,13 +60,6 @@ export class ChatController {
     };
   }
 
-  /**
-   * Get user's chat sessions
-   * GET /chat/sessions?siteId=1&page=1&limit=10&search=query
-   *
-   * FIX (TS4053): Return type is now `Promise<SessionListResult>` using the
-   * shared import — the compiler can resolve this name without issues.
-   */
   @Get('sessions')
   async getSessions(
     @Request() req: AuthRequest,
@@ -80,10 +69,6 @@ export class ChatController {
     return this.chatService.getUserSessions(userId, dto);
   }
 
-  /**
-   * Update session (e.g., rename)
-   * PATCH /chat/sessions/:sessionId
-   */
   @Patch('sessions/:sessionId')
   async updateSession(
     @Request() req: AuthRequest,
@@ -102,10 +87,6 @@ export class ChatController {
     };
   }
 
-  /**
-   * Delete session
-   * DELETE /chat/sessions/:sessionId
-   */
   @Delete('sessions/:sessionId')
   async deleteSession(
     @Request() req: AuthRequest,
@@ -118,10 +99,6 @@ export class ChatController {
     };
   }
 
-  /**
-   * Send message in a session
-   * POST /chat/sessions/:sessionId/messages
-   */
   @Post('sessions/:sessionId/messages')
   async sendMessage(
     @Request() req: AuthRequest,
@@ -129,21 +106,18 @@ export class ChatController {
     @Body() sendDto: SendMessageDto,
   ) {
     const userId = this.getUserId(req);
-    const message = await this.chatService.sendMessage(
+    const result = await this.chatService.sendMessage(
       userId,
       sessionId,
       sendDto,
     );
+
     return {
       message: 'Message sent successfully',
-      data: message,
+      data: result.assistantMessage,
     };
   }
 
-  /**
-   * Get messages in a session
-   * GET /chat/sessions/:sessionId/messages?page=1&limit=50
-   */
   @Get('sessions/:sessionId/messages')
   async getMessages(
     @Request() req: AuthRequest,

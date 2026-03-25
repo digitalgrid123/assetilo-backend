@@ -12,6 +12,7 @@ import { PersonNote } from './entities/person-note.entity';
 import { Department } from '../global-attributes/entities/department.entity';
 import { PeoplePermissionsGuard } from './guards/people-permissions.guard';
 import { CacheModule } from '../cache/cache.module';
+import { SharedModule } from '../shared/shared.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { CacheModule } from '../cache/cache.module';
       Department,
     ]),
     CacheModule,
+    SharedModule,
   ],
   controllers: [PeopleController],
   providers: [PeopleService, PeoplePermissionsGuard],

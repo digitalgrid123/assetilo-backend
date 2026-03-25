@@ -21,7 +21,7 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  assetImage?: string; // Changed from imagePath to match entity
+  assetImage?: string;
 
   @IsOptional()
   @IsString()
@@ -37,7 +37,7 @@ export class CreateAssetDto {
   @Transform(({ value }) =>
     value !== null && value !== undefined ? Number(value) : null,
   )
-  purchaseCost?: number; // Changed from purchasePrice to match entity
+  purchaseCost?: number;
 
   @IsOptional()
   @IsNumber()
@@ -60,12 +60,12 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  serialNumber?: string; // Changed from serialNo to match entity
+  serialNumber?: string;
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  warrantyExpiry?: Date; // Changed from warrantyExpiryDate to match entity
+  warrantyExpiry?: Date;
 
   @IsOptional()
   @IsNumber()

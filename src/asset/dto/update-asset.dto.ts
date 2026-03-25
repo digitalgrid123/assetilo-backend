@@ -21,7 +21,7 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  assetImage?: string; // Changed from imagePath
+  assetImage?: string;
 
   @IsOptional()
   @IsString()
@@ -37,7 +37,7 @@ export class UpdateAssetDto {
   @Transform(({ value }) =>
     value !== null && value !== undefined ? Number(value) : null,
   )
-  purchaseCost?: number; // Changed from purchasePrice
+  purchaseCost?: number;
 
   @IsOptional()
   @IsNumber()
@@ -60,12 +60,12 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  serialNumber?: string; // Changed from serialNo
+  serialNumber?: string;
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  warrantyExpiry?: Date; // Changed from warrantyExpiryDate
+  warrantyExpiry?: Date;
 
   @IsOptional()
   @IsNumber()

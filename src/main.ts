@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe, Logger } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
@@ -9,18 +9,25 @@ import helmet from 'helmet';
 import type { Server } from 'http';
 import { DataSource } from 'typeorm';
 import { AllExceptionsFilter } from './shared/filters/http-exception.filter';
+import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
+import { WinstonLoggerService } from './shared/logger/winston.logger';
+import type { Logger } from 'winston';
 
-const logger = new Logger('Bootstrap');
+let logger: WinstonLoggerService;
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, {
-    logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+    logger: false,
   });
+
+  const winstonLogger = app.get<Logger>(WINSTON_MODULE_PROVIDER);
+  logger = new WinstonLoggerService(winstonLogger);
+  app.useLogger(logger);
 
   try {
     const dataSource = app.get(DataSource);
     await dataSource.query('SELECT 1');
-    logger.log('✅ Database connection verified successfully');
+    logger.log('Database connection verified successfully');
   } catch (error) {
     logger.error(
       `❌ CRITICAL: Database connection failed. Cannot start application. Error: ${
@@ -118,7 +125,7 @@ async function bootstrap(): Promise<void> {
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
 
-  logger.log(`✅ Application is running on: http://localhost:${port}`);
+  logger.log(`Application is running on: http://localhost:${port}`);
   logger.log(`📝 Environment: ${process.env.NODE_ENV || 'development'}`);
   logger.log(`🔒 Security: Helmet enabled, Compression enabled`);
 
@@ -133,14 +140,14 @@ async function bootstrap(): Promise<void> {
     try {
       await new Promise<void>((resolve) => {
         server.close(() => {
-          logger.log('✅ HTTP server closed');
+          logger.log('HTTP server closed');
           clearTimeout(shutdownTimeout);
           resolve();
         });
       });
 
       await app.close();
-      logger.log('✅ Application shut down gracefully');
+      logger.log('Application shut down gracefully');
       setTimeout(() => process.exit(0), 100);
     } catch (error) {
       logger.error('❌ Error during graceful shutdown:', error);

@@ -17,8 +17,12 @@ import { AgentAlert } from './entities/agent-alert.entity';
 import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { FinanceAgentService } from './agents/finance-agent.service';
 import { HealthAgentService } from './agents/health-agent.service';
+import { ComplianceAgentService } from './agents/compliance-agent.service';
 import { OpenAIService } from '../shared/services/openai.service';
 import { ConfigModule } from '@nestjs/config';
+import { SharedModule } from '../shared/shared.module';
+import { CostMonitorController } from './controllers/cost-monitor.controller';
+import { CostMonitorService } from './services/cost-monitor.service';
 
 @Module({
   imports: [
@@ -29,7 +33,6 @@ import { ConfigModule } from '@nestjs/config';
       AssetIssue,
       Site,
       Organization,
-      AssetIssue,
       SiteMember,
       Category,
       AssetState,
@@ -38,13 +41,16 @@ import { ConfigModule } from '@nestjs/config';
       AgentAlert,
     ]),
     CacheModule,
+    SharedModule,
   ],
-  controllers: [InsightController],
+  controllers: [InsightController, CostMonitorController],
   providers: [
     InsightService,
     HealthAgentService,
     FinanceAgentService,
     UtilizationAgentService,
+    ComplianceAgentService,
+    CostMonitorService,
     OpenAIService,
   ],
   exports: [
@@ -52,6 +58,8 @@ import { ConfigModule } from '@nestjs/config';
     HealthAgentService,
     FinanceAgentService,
     UtilizationAgentService,
+    ComplianceAgentService,
+    CostMonitorService,
   ],
 })
 export class InsightModule {}

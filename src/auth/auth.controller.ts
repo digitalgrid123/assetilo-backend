@@ -12,6 +12,7 @@ import {
   HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { EmailAuthDto, VerifyCodeDto } from './dto/auth.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -24,6 +25,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('email')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   async emailAuth(
     @Body() emailAuthDto: EmailAuthDto,
     @Query('slug') slug?: string,
@@ -35,6 +37,7 @@ export class AuthController {
   }
 
   @Post('google')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   async googleAuth(
     @Body('googleCode') googleCode: string,
     @Res({ passthrough: true }) res: Response,
@@ -44,6 +47,7 @@ export class AuthController {
   }
 
   @Post('verify')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   async verifyCode(
     @Body() verifyCodeDto: VerifyCodeDto,
     @Res({ passthrough: true }) res: Response,
@@ -58,6 +62,7 @@ export class AuthController {
   }
 
   @Post('resend-code')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   async resendCode(
     @Body() emailAuthDto: EmailAuthDto,
     @Query('slug') slug?: string,
@@ -77,6 +82,7 @@ export class AuthController {
     return this.authService.updateUser(req.user.id, updateUserDto);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(@Res({ passthrough: true }) res: Response) {
@@ -85,6 +91,7 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async refreshToken(
     @Req() req: ExpressRequest,
     @Res({ passthrough: true }) res: Response,

@@ -2,6 +2,27 @@ import { Asset } from '../../asset/entities/asset.entity';
 import { IssueStatus } from '../../asset/entities/asset-issue.entity';
 import { AuditActionType } from '../../asset/entities/asset-audit-log.entity';
 
+export interface CriticalityRef {
+  id: number;
+  name: string;
+  systemCode: string;
+  level: number | null;
+  description: string | null;
+}
+
+export interface LocationRef {
+  id: number;
+  name: string;
+  systemCode: string;
+}
+
+export interface UserRef {
+  id: number;
+  name: string;
+  email: string;
+  profilePicture: string | null;
+}
+
 export interface PaginationMeta {
   page: number;
   limit: number;
@@ -28,6 +49,12 @@ export interface DepartmentSummary {
   openIssues: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface DepartmentSummaryListResponse {
+  message: string;
+  departments: DepartmentSummary[];
+  pagination: PaginationMeta;
 }
 
 export interface DepartmentDetailResponse {
@@ -73,6 +100,18 @@ export interface DepartmentAssetsResponse {
   pagination: PaginationMeta;
 }
 
+export interface AuditLogEntry {
+  id: number;
+  date: Date;
+  assetId: number;
+  assetName: string;
+  user: UserRef | null;
+  actionType: AuditActionType;
+  description: string;
+  oldValue: string | null;
+  newValue: string | null;
+}
+
 export interface DepartmentAuditLogsResponse {
   message: string;
   department: {
@@ -80,23 +119,28 @@ export interface DepartmentAuditLogsResponse {
     name: string;
     systemCode: string;
   };
-  logs: Array<{
-    id: number;
-    date: Date;
-    assetId: number;
-    assetName: string | undefined;
-    user: {
-      id: number;
-      name: string;
-      email: string;
-      profilePicture: string | null;
-    };
-    actionType: AuditActionType;
-    description: string;
-    oldValue: string | null;
-    newValue: string | null;
-  }>;
+  logs: AuditLogEntry[];
   pagination: PaginationMeta;
+}
+
+export interface IssueEntry {
+  id: number;
+  name: string;
+  description: string | null;
+  imagePaths: string[];
+  reportedDate: Date;
+  status: IssueStatus;
+  asset: {
+    id: number;
+    name: string;
+    assetTagId: string | null;
+    criticality: CriticalityRef | null;
+    location: LocationRef | null;
+    maintainedBy: UserRef | null;
+  };
+  reporter: UserRef | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface DepartmentAssetIssuesResponse {
@@ -111,35 +155,7 @@ export interface DepartmentAssetIssuesResponse {
     name: string;
     assetTagId: string | null;
   };
-  issues: Array<{
-    id: number;
-    name: string;
-    description: string | null;
-    imagePaths: string[];
-    reportedDate: Date;
-    status: IssueStatus;
-    asset: {
-      id: number;
-      name: string;
-      assetTagId: string | null;
-      criticality: any;
-      location: any;
-      maintainedBy: {
-        id: number;
-        name: string;
-        email: string;
-        profilePicture: string | null;
-      } | null;
-    };
-    reporter: {
-      id: number;
-      name: string;
-      email: string;
-      profilePicture: string | null;
-    } | null;
-    createdAt: Date;
-    updatedAt: Date;
-  }>;
+  issues: IssueEntry[];
   pagination: PaginationMeta;
 }
 
@@ -150,40 +166,6 @@ export interface DepartmentIssuesResponse {
     name: string;
     systemCode: string;
   };
-  issues: Array<{
-    id: number;
-    name: string;
-    description: string | null;
-    imagePaths: string[];
-    reportedDate: Date;
-    status: IssueStatus;
-    asset: {
-      id: number;
-      name: string;
-      assetTagId: string | null;
-      criticality: any;
-      location: any;
-      maintainedBy: {
-        id: number;
-        name: string;
-        email: string;
-        profilePicture: string | null;
-      } | null;
-    };
-    reporter: {
-      id: number;
-      name: string;
-      email: string;
-      profilePicture: string | null;
-    } | null;
-    createdAt: Date;
-    updatedAt: Date;
-  }>;
-  pagination: PaginationMeta;
-}
-
-export interface DepartmentSummaryListResponse {
-  message: string;
-  departments: DepartmentSummary[];
+  issues: IssueEntry[];
   pagination: PaginationMeta;
 }

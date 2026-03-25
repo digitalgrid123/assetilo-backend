@@ -1,6 +1,6 @@
 import {
   IsEnum,
-  IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   MaxLength,
@@ -15,7 +15,7 @@ import {
 } from '../../insight/entities/agent-alert.entity';
 
 export class GetAgentAlertsDto {
-  @IsNumber()
+  @IsInt()
   @Type(() => Number)
   siteId: number;
 
@@ -31,13 +31,13 @@ export class GetAgentAlertsDto {
   @IsOptional()
   status?: AlertStatus = AlertStatus.ACTIVE;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Type(() => Number)
   page?: number = 1;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Min(1)
   @Max(100)
@@ -53,7 +53,7 @@ export class DismissAlertDto {
 }
 
 export class RunAgentDto {
-  @IsNumber()
+  @IsInt()
   @Type(() => Number)
   siteId: number;
 

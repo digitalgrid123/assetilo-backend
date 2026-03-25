@@ -16,6 +16,7 @@ export enum AgentType {
   HEALTH = 'health',
   FINANCE = 'finance',
   UTILIZATION = 'utilization',
+  COMPLIANCE = 'compliance',
 }
 
 export enum AlertSeverity {
@@ -42,51 +43,34 @@ export class AgentAlert {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({
-    type: 'enum',
-    enum: AgentType,
-  })
+  @Column({ type: 'enum', enum: AgentType })
   agentType: AgentType;
 
-  // siteId is nullable — null means this is a global/org-level alert
   @Column({ nullable: true })
   siteId: number | null;
 
-  // organizationId is set for global alerts
   @Column({ nullable: true })
   organizationId: number | null;
 
-  @Column({
-    type: 'enum',
-    enum: AlertScope,
-    default: AlertScope.SITE,
-  })
+  @Column({ type: 'enum', enum: AlertScope, default: AlertScope.SITE })
   scope: AlertScope;
 
   @Column({ nullable: true })
-  assetId: number;
+  assetId: number | null;
 
-  @Column({
-    type: 'enum',
-    enum: AlertSeverity,
-    default: AlertSeverity.MEDIUM,
-  })
+  @Column({ type: 'enum', enum: AlertSeverity, default: AlertSeverity.MEDIUM })
   severity: AlertSeverity;
 
   @Column({ type: 'text' })
   message: string;
 
   @Column({ type: 'text', nullable: true })
-  aiAnalysis: string;
+  aiAnalysis: string | null;
 
   @Column({ type: 'text', nullable: true })
-  actionRequired: string;
+  actionRequired: string | null;
 
-  @Column({
-    type: 'enum',
-    enum: AlertStatus,
-    default: AlertStatus.ACTIVE,
-  })
+  @Column({ type: 'enum', enum: AlertStatus, default: AlertStatus.ACTIVE })
   status: AlertStatus;
 
   @Column({ type: 'json', nullable: true })
@@ -96,7 +80,7 @@ export class AgentAlert {
     threshold?: number;
     trend?: string;
     estimatedImpact?: string;
-    // Global-specific metadata
+    deduplicationKey?: string;
     totalSites?: number;
     affectedSites?: number;
     siteSummaries?: Array<{
@@ -104,16 +88,16 @@ export class AgentAlert {
       siteName: string;
       value: number;
     }>;
-  };
+  } | null;
 
   @Column({ nullable: true })
-  dismissedBy: number;
+  dismissedBy: number | null;
 
-  @Column({ nullable: true })
-  dismissedAt: Date;
+  @Column({ type: 'datetime', nullable: true })
+  dismissedAt: Date | null;
 
   @Column({ type: 'text', nullable: true })
-  dismissalReason: string;
+  dismissalReason: string | null;
 
   @CreateDateColumn()
   createdAt: Date;
@@ -121,7 +105,6 @@ export class AgentAlert {
   @UpdateDateColumn()
   updatedAt: Date;
 
-  // Relations
   @ManyToOne(() => Site, { nullable: true })
   @JoinColumn({ name: 'siteId' })
   site: Site | null;
@@ -132,9 +115,9 @@ export class AgentAlert {
 
   @ManyToOne(() => Asset, { nullable: true })
   @JoinColumn({ name: 'assetId' })
-  asset: Asset;
+  asset: Asset | null;
 
   @ManyToOne(() => User, { nullable: true })
   @JoinColumn({ name: 'dismissedBy' })
-  dismisser: User;
+  dismisser: User | null;
 }

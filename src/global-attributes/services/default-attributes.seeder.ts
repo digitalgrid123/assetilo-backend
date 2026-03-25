@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -14,6 +14,8 @@ import { ComplianceStatus } from '../entities/compliance-status.entity';
 
 @Injectable()
 export class DefaultAttributesSeeder {
+  private readonly logger = new Logger(DefaultAttributesSeeder.name);
+
   constructor(
     @InjectRepository(HealthStatus)
     private healthStatusRepository: Repository<HealthStatus>,
@@ -30,16 +32,15 @@ export class DefaultAttributesSeeder {
     organizationId: number,
     userId: number,
   ): Promise<void> {
-    console.log(`[Seeder] Starting Health Status seed for siteId: ${siteId}`);
+    this.logger.log(`Starting Health Status seed for siteId: ${siteId}`);
 
-    // Check if ANY health status records exist for this site
     const existingCount = await this.healthStatusRepository.count({
       where: { siteId: siteId },
     });
 
     if (existingCount > 0) {
-      console.log(
-        `[Seeder] ⚠️  ${existingCount} Health Status records already exist for siteId ${siteId}, skipping seed`,
+      this.logger.log(
+        `⚠️ ${existingCount} Health Status records already exist for siteId ${siteId}, skipping seed`,
       );
       return;
     }
@@ -65,13 +66,12 @@ export class DefaultAttributesSeeder {
 
       try {
         const saved = await this.healthStatusRepository.save(healthStatus);
-        console.log(
-          `[Seeder] ✓ Created Health Status '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
+        this.logger.log(
+          `✓ Created Health Status '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
         );
       } catch (error) {
-        console.error(
-          `[Seeder] ✗ Error saving Health Status '${defaultHealth.name}':`,
-          error,
+        this.logger.error(
+          `✗ Error saving Health Status '${defaultHealth.name}': ${error instanceof Error ? error.message : String(error)}`,
         );
         throw error;
       }
@@ -83,16 +83,15 @@ export class DefaultAttributesSeeder {
     organizationId: number,
     userId: number,
   ): Promise<void> {
-    console.log(`[Seeder] Starting Criticality seed for siteId: ${siteId}`);
+    this.logger.log(`Starting Criticality seed for siteId: ${siteId}`);
 
-    // Check if ANY criticality records exist for this site
     const existingCount = await this.criticalityRepository.count({
       where: { siteId: siteId },
     });
 
     if (existingCount > 0) {
-      console.log(
-        `[Seeder] ⚠️  ${existingCount} Criticality records already exist for siteId ${siteId}, skipping seed`,
+      this.logger.log(
+        `⚠️ ${existingCount} Criticality records already exist for siteId ${siteId}, skipping seed`,
       );
       return;
     }
@@ -118,13 +117,12 @@ export class DefaultAttributesSeeder {
 
       try {
         const saved = await this.criticalityRepository.save(criticality);
-        console.log(
-          `[Seeder] ✓ Created Criticality '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
+        this.logger.log(
+          `✓ Created Criticality '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
         );
       } catch (error) {
-        console.error(
-          `[Seeder] ✗ Error saving Criticality '${defaultCriticality.name}':`,
-          error,
+        this.logger.error(
+          `✗ Error saving Criticality '${defaultCriticality.name}': ${error instanceof Error ? error.message : String(error)}`,
         );
         throw error;
       }
@@ -136,29 +134,26 @@ export class DefaultAttributesSeeder {
     organizationId: number,
     userId: number,
   ): Promise<void> {
-    console.log(`[Seeder] Starting Asset State seed for siteId: ${siteId}`);
+    this.logger.log(`Starting Asset State seed for siteId: ${siteId}`);
 
     for (const defaultState of DEFAULT_ASSET_STATE) {
-      // Check if this specific state already exists for this site
       const existing = await this.assetStateRepository.findOne({
         where: { siteId, name: defaultState.name },
       });
 
       if (existing) {
-        // Make sure isDefault is correctly set even on existing ones
         if (!existing.isDefault) {
           await this.assetStateRepository.update(
             { id: existing.id },
             { isDefault: true },
           );
-          console.log(
-            `[Seeder] ✓ Updated '${existing.name}' to isDefault=true for siteId: ${siteId}`,
+          this.logger.log(
+            `✓ Updated '${existing.name}' to isDefault=true for siteId: ${siteId}`,
           );
         }
         continue;
       }
 
-      // State doesn't exist — create it
       const systemCode = await this.generateSystemCode(
         siteId,
         organizationId,
@@ -179,13 +174,12 @@ export class DefaultAttributesSeeder {
 
       try {
         const saved = await this.assetStateRepository.save(assetState);
-        console.log(
-          `[Seeder] ✓ Created Asset State '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
+        this.logger.log(
+          `✓ Created Asset State '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
         );
       } catch (error) {
-        console.error(
-          `[Seeder] ✗ Error saving Asset State '${defaultState.name}':`,
-          error,
+        this.logger.error(
+          `✗ Error saving Asset State '${defaultState.name}': ${error instanceof Error ? error.message : String(error)}`,
         );
         throw error;
       }
@@ -197,18 +191,15 @@ export class DefaultAttributesSeeder {
     organizationId: number,
     userId: number,
   ): Promise<void> {
-    console.log(
-      `[Seeder] Starting Compliance Status seed for siteId: ${siteId}`,
-    );
+    this.logger.log(`Starting Compliance Status seed for siteId: ${siteId}`);
 
-    // Check if ANY compliance status records exist for this site
     const existingCount = await this.complianceStatusRepository.count({
       where: { siteId: siteId },
     });
 
     if (existingCount > 0) {
-      console.log(
-        `[Seeder] ⚠️  ${existingCount} Compliance Status records already exist for siteId ${siteId}, skipping seed`,
+      this.logger.log(
+        `⚠️ ${existingCount} Compliance Status records already exist for siteId ${siteId}, skipping seed`,
       );
       return;
     }
@@ -234,13 +225,12 @@ export class DefaultAttributesSeeder {
       try {
         const saved =
           await this.complianceStatusRepository.save(complianceStatus);
-        console.log(
-          `[Seeder] ✓ Created Compliance Status '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
+        this.logger.log(
+          `✓ Created Compliance Status '${saved.name}' (ID: ${saved.id}, systemCode: ${saved.systemCode}, siteId: ${saved.siteId})`,
         );
       } catch (error) {
-        console.error(
-          `[Seeder] ✗ Error saving Compliance Status '${defaultStatus.name}':`,
-          error,
+        this.logger.error(
+          `✗ Error saving Compliance Status '${defaultStatus.name}': ${error instanceof Error ? error.message : String(error)}`,
         );
         throw error;
       }
@@ -255,9 +245,6 @@ export class DefaultAttributesSeeder {
       HealthStatus | Criticality | AssetState | ComplianceStatus
     >,
   ): Promise<string> {
-    // Generate unique system code by including siteId in the format
-    // Format: PREFIX-SITEID-COUNTER (e.g., HS-35-1, CS-35-1)
-
     const result = await repository
       .createQueryBuilder('attr')
       .where('attr.siteId = :siteId', { siteId })
@@ -274,7 +261,6 @@ export class DefaultAttributesSeeder {
 
     let counter = 1;
     if (result?.systemCode) {
-      // Extract counter from format: PREFIX-SITEID-COUNTER
       const match = result.systemCode.match(
         new RegExp(`${prefix}-${siteId}-(\\d+)$`),
       );
@@ -291,12 +277,12 @@ export class DefaultAttributesSeeder {
     organizationId: number,
     userId: number,
   ): Promise<void> {
-    console.log(`[Seeder] ========================================`);
-    console.log(`[Seeder] Starting default attributes seed`);
-    console.log(`[Seeder] Site ID: ${siteId}`);
-    console.log(`[Seeder] Organization ID: ${organizationId}`);
-    console.log(`[Seeder] User ID: ${userId}`);
-    console.log(`[Seeder] ========================================`);
+    this.logger.log(`========================================`);
+    this.logger.log(`Starting default attributes seed`);
+    this.logger.log(`Site ID: ${siteId}`);
+    this.logger.log(`Organization ID: ${organizationId}`);
+    this.logger.log(`User ID: ${userId}`);
+    this.logger.log(`========================================`);
 
     try {
       await this.seedHealthStatusDefaults(siteId, organizationId, userId);
@@ -304,13 +290,13 @@ export class DefaultAttributesSeeder {
       await this.seedAssetStateDefaults(siteId, organizationId, userId);
       await this.seedComplianceStatusDefaults(siteId, organizationId, userId);
 
-      console.log(`[Seeder] ========================================`);
-      console.log(
-        `[Seeder] ✓ All default attributes seeded for site ${siteId}`,
-      );
-      console.log(`[Seeder] ========================================`);
+      this.logger.log(`========================================`);
+      this.logger.log(`✓ All default attributes seeded for site ${siteId}`);
+      this.logger.log(`========================================`);
     } catch (error) {
-      console.error(`[Seeder] ✗ Error during seeding:`, error);
+      this.logger.error(
+        `✗ Error during seeding: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error;
     }
   }

@@ -1,12 +1,22 @@
+// location.module.ts
 import { Module } from '@nestjs/common';
-import { LocationController } from './location.controller';
-import { LocationService } from './location.service';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { CacheModule } from '../cache/cache.module';
+import { City, Country, State } from './entities/location.entity';
+import { LocationController } from './controllers/location.controller';
+import { LocationService } from './services/location.service';
+import { LocationRepository } from './repositories/location.repository';
+import { LocationSyncService } from './services/location-sync.service';
 
 @Module({
-  imports: [CacheModule],
+  imports: [
+    TypeOrmModule.forFeature([Country, State, City]),
+    ScheduleModule.forRoot(),
+    CacheModule,
+  ],
   controllers: [LocationController],
-  providers: [LocationService],
-  exports: [LocationService], // Export if needed in other modules
+  providers: [LocationService, LocationRepository, LocationSyncService],
+  exports: [LocationService],
 })
 export class LocationModule {}

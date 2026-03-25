@@ -23,7 +23,6 @@ import {
   DEFAULT_THRESHOLDS,
   AgentAnalysisResult,
 } from '../types/agent.types';
-
 import { Location as AssetLocation } from '../../global-attributes/entities/location.entity';
 import { OpenAIService } from '../../shared/services/openai.service';
 
@@ -45,18 +44,20 @@ interface UtilizationAnalysisData {
   daysSinceUpdate?: number;
 }
 
-/** Plain serialisable payload for the prompt builder — no `as any` needed */
 type UtilMetricsPayload = Record<
   string,
   | string
   | number
   | Array<{ name: string; location?: string; daysSinceUpdate: number }>
-  | undefined
 >;
 
 @Injectable()
 export class UtilizationAgentService {
   private readonly logger = new Logger(UtilizationAgentService.name);
+  private aiCallCount = 0;
+  private readonly MAX_AI_CALLS_PER_RUN: number;
+  private readonly USE_AI_FOR_ALERTS: boolean;
+  private readonly AI_CACHE_TTL = 7200; // 2 hours
 
   constructor(
     @InjectRepository(Asset) private assetRepository: Repository<Asset>,
@@ -69,14 +70,26 @@ export class UtilizationAgentService {
     private configService: ConfigService,
     private openaiService: OpenAIService,
   ) {
-    this.logger.log('Utilization Agent initialized');
+    this.MAX_AI_CALLS_PER_RUN = this.configService.get<number>(
+      'AGENT_MAX_AI_CALLS_PER_RUN',
+      10,
+    );
+    this.USE_AI_FOR_ALERTS = this.configService.get<boolean>(
+      'AGENT_USE_AI_ANALYSIS',
+      false,
+    );
+    this.logger.log(
+      `Utilization Agent initialized - AI: ${this.USE_AI_FOR_ALERTS ? 'ON' : 'OFF'}, Max calls: ${this.MAX_AI_CALLS_PER_RUN}`,
+    );
   }
 
-  @Cron('*/15 * * * *')
+  @Cron('0 0 * * *')
   async runScheduledCheck(): Promise<void> {
+    this.aiCallCount = 0;
+
     try {
       const sites = await this.siteRepository.find({
-        select: ['id'],
+        select: { id: true },
         take: 100,
       });
       const results = await Promise.allSettled(
@@ -84,7 +97,7 @@ export class UtilizationAgentService {
       );
       const failed = results.filter((r) => r.status === 'rejected').length;
       this.logger.log(
-        `Utilization agent: ${sites.length - failed} ok, ${failed} failed`,
+        `Utilization agent: ${sites.length - failed} ok, ${failed} failed, ${this.aiCallCount} AI calls used`,
       );
     } catch (error) {
       this.logger.error(
@@ -97,21 +110,21 @@ export class UtilizationAgentService {
     try {
       const site = await this.siteRepository.findOne({
         where: { id: siteId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!site) return [];
 
       const assets = await this.assetRepository.find({
         where: { siteId, isActive: true },
-        select: [
-          'id',
-          'name',
-          'assetTagId',
-          'assignedToId',
-          'currentValue',
-          'updatedAt',
-          'createdAt',
-        ],
+        select: {
+          id: true,
+          name: true,
+          assetTagId: true,
+          assignedToId: true,
+          currentValue: true,
+          updatedAt: true,
+          createdAt: true,
+        },
         relations: ['location'],
       });
 
@@ -127,24 +140,39 @@ export class UtilizationAgentService {
         const dedupeKey = this.buildDedupeKey('low_utilization', siteId, {
           bucket: Math.floor(metrics.utilizationRate * 10),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'low_utilization',
-            utilizationRate: metrics.utilizationRate,
-            totalAssets: metrics.totalAssets,
-            utilizedAssets: metrics.utilizedAssets,
-            inactiveAssets: metrics.inactiveAssets,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const severity = this.determineSeverity({
+              type: 'low_utilization',
+              utilizationRate: metrics.utilizationRate,
+            });
+
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'low_utilization',
+                utilizationRate: metrics.utilizationRate,
+                totalAssets: metrics.totalAssets,
+                utilizedAssets: metrics.utilizedAssets,
+                inactiveAssets: metrics.inactiveAssets,
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -158,26 +186,41 @@ export class UtilizationAgentService {
         const dedupeKey = this.buildDedupeKey('inactive_assets', siteId, {
           bucket: Math.floor(longInactive.length / 5),
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'inactive_assets',
-            count: longInactive.length,
-            assets: longInactive.slice(0, 5).map((a) => ({
-              name: a.name,
-              location: this.extractLocationName(a.location),
-              daysSinceUpdate: this.getDaysSinceUpdate(a),
-            })),
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const severity = this.determineSeverity({
+              type: 'inactive_assets',
+              count: longInactive.length,
+            });
+
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'inactive_assets',
+                count: longInactive.length,
+                assets: longInactive.slice(0, 5).map((a) => ({
+                  name: a.name,
+                  location: this.extractLocationName(a.location),
+                  daysSinceUpdate: this.getDaysSinceUpdate(a),
+                })),
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               null,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -189,24 +232,34 @@ export class UtilizationAgentService {
         const dedupeKey = this.buildDedupeKey('asset_underutilized', siteId, {
           assetId: asset.id,
         });
-        if (!(await this.alertExists(dedupeKey))) {
-          const analysis = await this.analyzeWithAI(site.name, {
-            type: 'asset_underutilized',
-            assetName: asset.name,
-            assetTagId: asset.assetTagId ?? undefined,
-            location: this.extractLocationName(asset.location),
-            daysSinceUpdate: this.getDaysSinceUpdate(asset),
-          });
-          analysis.deduplicationKey = dedupeKey;
-          alerts.push(
-            await this.createAlert(
+
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const analysis = await this.analyzeWithAI(
+              site.name,
+              {
+                type: 'asset_underutilized',
+                assetName: asset.name,
+                assetTagId: asset.assetTagId ?? undefined,
+                location: this.extractLocationName(asset.location),
+                daysSinceUpdate: this.getDaysSinceUpdate(asset),
+              },
+              AlertSeverity.MEDIUM,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            return await this.createAlert(
               siteId,
               null,
               asset.id,
               analysis,
               AlertScope.SITE,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -231,13 +284,13 @@ export class UtilizationAgentService {
     try {
       const organization = await this.organizationRepository.findOne({
         where: { id: organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (!organization) return [];
 
       const sites = await this.siteRepository.find({
         where: { organizationId },
-        select: ['id', 'name'],
+        select: { id: true, name: true },
       });
       if (sites.length === 0) return [];
 
@@ -252,14 +305,14 @@ export class UtilizationAgentService {
       const siteIds = sites.map((s) => s.id);
       const assets = await this.assetRepository.find({
         where: { siteId: In(siteIds), isActive: true },
-        select: [
-          'id',
-          'siteId',
-          'assignedToId',
-          'currentValue',
-          'updatedAt',
-          'createdAt',
-        ],
+        select: {
+          id: true,
+          siteId: true,
+          assignedToId: true,
+          currentValue: true,
+          updatedAt: true,
+          createdAt: true,
+        },
       });
 
       if (assets.length === 0) return alerts;
@@ -288,40 +341,54 @@ export class UtilizationAgentService {
           { bucket: Math.floor(underutilizedSites.length / 2) },
         );
 
-        if (!(await this.alertExists(dedupeKey))) {
-          const orgMetrics = this.calculateUtilizationMetrics(assets);
-          const siteSummaries = underutilizedSites.map(
-            ([sid, { siteName, rate }]) => ({
-              siteId: sid,
-              siteName,
-              value: Math.round(rate * 100),
-            }),
-          );
+        const alertCreated = await this.tryCreateAlertWithLock(
+          dedupeKey,
+          async () => {
+            const orgMetrics = this.calculateUtilizationMetrics(assets);
+            const siteSummaries = underutilizedSites.map(
+              ([sid, { siteName, rate }]) => ({
+                siteId: sid,
+                siteName,
+                value: Math.round(rate * 100),
+              }),
+            );
 
-          const analysis = await this.analyzeWithAI(organization.name, {
-            type: 'org_low_utilization',
-            utilizationRate: orgMetrics.utilizationRate,
-            totalAssets: orgMetrics.totalAssets,
-            utilizedAssets: orgMetrics.utilizedAssets,
-            inactiveAssets: orgMetrics.inactiveAssets,
-          });
-          analysis.deduplicationKey = dedupeKey;
-          analysis.metadata = {
-            ...analysis.metadata,
-            totalSites: sites.length,
-            affectedSites: underutilizedSites.length,
-            siteSummaries,
-          };
+            const severity = this.determineSeverity({
+              type: 'org_low_utilization',
+              utilizationRate: orgMetrics.utilizationRate,
+            });
 
-          alerts.push(
-            await this.createAlert(
+            const analysis = await this.analyzeWithAI(
+              organization.name,
+              {
+                type: 'org_low_utilization',
+                utilizationRate: orgMetrics.utilizationRate,
+                totalAssets: orgMetrics.totalAssets,
+                utilizedAssets: orgMetrics.utilizedAssets,
+                inactiveAssets: orgMetrics.inactiveAssets,
+              },
+              severity,
+            );
+            analysis.deduplicationKey = dedupeKey;
+            analysis.metadata = {
+              ...analysis.metadata,
+              totalSites: sites.length,
+              affectedSites: underutilizedSites.length,
+              siteSummaries,
+            };
+
+            return await this.createAlert(
               null,
               organizationId,
               null,
               analysis,
               AlertScope.GLOBAL,
-            ),
-          );
+            );
+          },
+        );
+
+        if (alertCreated) {
+          alerts.push(alertCreated);
         }
       }
 
@@ -340,15 +407,40 @@ export class UtilizationAgentService {
     }
   }
 
-  // ─── Deduplication ────────────────────────────────────────────────────────────
-
   private buildDedupeKey(
     alertType: string,
     scopeId: number,
     extras: Record<string, unknown>,
   ): string {
-    const raw = JSON.stringify({ alertType, scopeId, ...extras });
+    // Include today's date — same alert type can recur daily
+    // but duplicate runs within the same day are blocked.
+    const today = new Date().toISOString().slice(0, 10); // "YYYY-MM-DD"
+    const raw = JSON.stringify({ alertType, scopeId, today, ...extras });
     return `dedupe:util:${createHash('md5').update(raw).digest('hex')}`;
+  }
+
+  private async tryCreateAlertWithLock(
+    dedupeKey: string,
+    createFn: () => Promise<AgentAlert>,
+  ): Promise<AgentAlert | null> {
+    const lockKey = `lock:${dedupeKey}`;
+
+    // cacheService.set never throws — emulate NX with get-then-set
+    const existingLock = await this.cacheService.get<string>(lockKey);
+    if (existingLock) {
+      this.logger.debug(`Lock already held for ${dedupeKey}, skipping`);
+      return null;
+    }
+    await this.cacheService.set(lockKey, 'locked', 30);
+
+    try {
+      if (await this.alertExists(dedupeKey)) {
+        return null;
+      }
+      return await createFn();
+    } finally {
+      await this.cacheService.del(lockKey);
+    }
   }
 
   private async alertExists(dedupeKey: string): Promise<boolean> {
@@ -361,27 +453,19 @@ export class UtilizationAgentService {
       .andWhere('alert.status IN (:...statuses)', {
         statuses: [AlertStatus.ACTIVE, AlertStatus.ACKNOWLEDGED],
       })
-      .andWhere(`JSON_EXTRACT(alert.metadata, '$.deduplicationKey') = :key`, {
-        key: dedupeKey,
-      })
+      .andWhere(
+        `(alert.metadata IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(alert.metadata, '$.deduplicationKey')) = :key)`,
+        { key: dedupeKey },
+      )
       .getCount();
 
     if (count > 0) {
-      await this.cacheService.set(dedupeKey, true, 840);
+      await this.cacheService.set(dedupeKey, true, 86400); // 24 h
       return true;
     }
     return false;
   }
 
-  // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-  /**
-   * FIX: Parameter typed as `AssetLocation` (the entity alias) instead of
-   * `Location` (the DOM global). This resolves:
-   *   - @typescript-eslint/no-unsafe-return  (was returning `any`)
-   *   - @typescript-eslint/no-redundant-type-constituents  (`Location` acted as `any`
-   *     and swallowed `null | undefined` from the union)
-   */
   private extractLocationName(
     location: AssetLocation | null | undefined,
   ): string | undefined {
@@ -398,7 +482,10 @@ export class UtilizationAgentService {
       (a) => this.getDaysSinceUpdate(a) > 30,
     ).length;
     const avgInactiveDays =
-      assets.reduce((s, a) => s + this.getDaysSinceUpdate(a), 0) / totalAssets;
+      totalAssets > 0
+        ? assets.reduce((s, a) => s + this.getDaysSinceUpdate(a), 0) /
+          totalAssets
+        : 0;
 
     return {
       totalAssets,
@@ -427,28 +514,54 @@ export class UtilizationAgentService {
 
   private toMetricsPayload(data: UtilizationAnalysisData): UtilMetricsPayload {
     const payload: UtilMetricsPayload = { type: data.type };
+
     if (data.utilizationRate !== undefined)
-      payload['utilizationRate'] = data.utilizationRate;
-    if (data.totalAssets !== undefined)
-      payload['totalAssets'] = data.totalAssets;
+      payload.utilizationRate = data.utilizationRate;
+    if (data.totalAssets !== undefined) payload.totalAssets = data.totalAssets;
     if (data.utilizedAssets !== undefined)
-      payload['utilizedAssets'] = data.utilizedAssets;
+      payload.utilizedAssets = data.utilizedAssets;
     if (data.inactiveAssets !== undefined)
-      payload['inactiveAssets'] = data.inactiveAssets;
-    if (data.count !== undefined) payload['count'] = data.count;
-    if (data.assets !== undefined) payload['assets'] = data.assets;
-    if (data.assetName !== undefined) payload['assetName'] = data.assetName;
-    if (data.assetTagId !== undefined) payload['assetTagId'] = data.assetTagId;
-    if (data.location !== undefined) payload['location'] = data.location;
+      payload.inactiveAssets = data.inactiveAssets;
+    if (data.count !== undefined) payload.count = data.count;
+    if (data.assets !== undefined) payload.assets = data.assets;
+    if (data.assetName !== undefined) payload.assetName = data.assetName;
+    if (data.assetTagId !== undefined) payload.assetTagId = data.assetTagId;
+    if (data.location !== undefined) payload.location = data.location;
     if (data.daysSinceUpdate !== undefined)
-      payload['daysSinceUpdate'] = data.daysSinceUpdate;
+      payload.daysSinceUpdate = data.daysSinceUpdate;
+
     return payload;
   }
 
   private async analyzeWithAI(
     contextName: string,
     data: UtilizationAnalysisData,
+    severity: AlertSeverity,
   ): Promise<AgentAnalysisResult> {
+    if (severity === AlertSeverity.LOW) {
+      this.logger.debug('Low severity - using fallback');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (!this.USE_AI_FOR_ALERTS) {
+      this.logger.debug('AI disabled - using fallback');
+      return this.fallbackAnalysis(data);
+    }
+
+    if (this.aiCallCount >= this.MAX_AI_CALLS_PER_RUN) {
+      this.logger.warn(
+        `AI call limit reached (${this.MAX_AI_CALLS_PER_RUN}) - using fallback`,
+      );
+      return this.fallbackAnalysis(data);
+    }
+
+    const cacheKey = this.buildAICacheKey(data);
+    const cached = await this.cacheService.get<AgentAnalysisResult>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Using cached AI analysis for ${data.type}`);
+      return cached;
+    }
+
     try {
       const prompt = PromptBuilder.buildAgentPrompt({
         agentType: 'Utilization Agent',
@@ -460,41 +573,60 @@ export class UtilizationAgentService {
       const openai = this.openaiService.getClient();
       const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
-        max_tokens: 300,
+        max_tokens: 500,
         temperature: 0.3,
         messages: [
           { role: 'system', content: prompt },
           {
             role: 'user',
-            content: 'Analyze and provide 3 lines: issue, action, impact.',
+            content:
+              'Analyze briefly: 1) issue 2) action 3) impact. Max 3 sentences each.',
           },
         ],
       });
+
+      this.aiCallCount++;
+
+      if (!completion.choices?.[0]?.message?.content) {
+        this.logger.warn('Invalid OpenAI response structure, using fallback');
+        return this.fallbackAnalysis(data);
+      }
 
       if (completion.usage?.total_tokens) {
         this.openaiService.trackTokenUsage(completion.usage.total_tokens);
       }
 
-      const aiResponse = completion.choices[0]?.message?.content ?? '';
+      const aiResponse = completion.choices[0].message.content;
 
-      return {
+      const result: AgentAnalysisResult = {
         severity: this.determineSeverity(data),
         message: this.generateMessage(data),
         aiAnalysis: aiResponse,
         actionRequired: this.extractAction(aiResponse),
         metadata: {
-          metricValue: data.utilizationRate ?? data.count,
+          metricValue: data.utilizationRate ?? data.count ?? 0,
           threshold: DEFAULT_THRESHOLDS.utilization.minUtilizationRate,
           trend: 'underutilized',
           estimatedImpact: this.estimateImpact(data),
         },
       };
+
+      await this.cacheService.set(cacheKey, result, this.AI_CACHE_TTL);
+      return result;
     } catch (error) {
       this.logger.error(
         `Util AI error: ${error instanceof Error ? error.message : 'Unknown'}`,
       );
       return this.fallbackAnalysis(data);
     }
+  }
+
+  private buildAICacheKey(data: UtilizationAnalysisData): string {
+    const rateBucket = data.utilizationRate
+      ? Math.floor(data.utilizationRate * 10)
+      : 0;
+    const countBucket = data.count ? Math.floor(data.count / 5) : 0;
+    return `ai:util:${data.type}:r${rateBucket}:c${countBucket}`;
   }
 
   private determineSeverity(data: UtilizationAnalysisData): AlertSeverity {
@@ -538,9 +670,18 @@ export class UtilizationAgentService {
   }
 
   private extractAction(aiResponse: string): string {
-    const m = aiResponse.match(/suggest(?:ion)?:?\s*([^.\n]+)/i);
-    if (m?.[1]) return m[1].trim();
-    return aiResponse.split(/[.\n]/)[0].substring(0, 200);
+    const actionMatch = aiResponse.match(/2\)\s*(.+?)(?=3\)|$)/is);
+    if (actionMatch?.[1]) return actionMatch[1].trim();
+
+    const suggestionMatch = aiResponse.match(
+      /suggest(?:ion)?:?\s*(.+?)(?=3\)|impact|$)/is,
+    );
+    if (suggestionMatch?.[1]) return suggestionMatch[1].trim();
+
+    const keywordMatch = aiResponse.match(/action:?\s*(.+?)(?=3\)|impact|$)/is);
+    if (keywordMatch?.[1]) return keywordMatch[1].trim();
+
+    return aiResponse.substring(0, 300).trim();
   }
 
   private estimateImpact(data: UtilizationAnalysisData): string {
@@ -556,14 +697,25 @@ export class UtilizationAgentService {
   }
 
   private fallbackAnalysis(data: UtilizationAnalysisData): AgentAnalysisResult {
+    const severity = this.determineSeverity(data);
+    const actionMessages: Record<AlertSeverity, string> = {
+      [AlertSeverity.HIGH]:
+        'Review asset allocation immediately. Identify reassignment opportunities within 48 hours.',
+      [AlertSeverity.MEDIUM]:
+        'Analyze usage patterns within 1 week. Optimize allocation and identify surplus assets.',
+      [AlertSeverity.LOW]:
+        'Monitor utilization trends. Review during next quarterly asset assessment.',
+      [AlertSeverity.CRITICAL]:
+        'Critical review required immediately. Freeze new asset purchases and reassess allocation.',
+    };
+
     return {
-      severity: this.determineSeverity(data),
+      severity,
       message: this.generateMessage(data),
-      aiAnalysis: 'Review asset allocation and consider reassignment.',
-      actionRequired:
-        'Review usage patterns and optimize allocation within 7 days.',
+      aiAnalysis: `Rule-based assessment: ${this.generateMessage(data)}. Review asset allocation for optimization.`,
+      actionRequired: actionMessages[severity],
       metadata: {
-        metricValue: data.utilizationRate ?? data.count,
+        metricValue: data.utilizationRate ?? data.count ?? 0,
         trend: 'underutilized',
         estimatedImpact: this.estimateImpact(data),
       },
@@ -596,17 +748,26 @@ export class UtilizationAgentService {
       metadata,
     });
 
+    // Mark dedup key in cache BEFORE saving so concurrent calls see it immediately
+    if (analysis.deduplicationKey) {
+      await this.cacheService.set(analysis.deduplicationKey, true, 86400); // 24 h
+    }
+
     const saved = await this.alertRepository.save(alert);
 
-    if (analysis.deduplicationKey) {
-      await this.cacheService.set(analysis.deduplicationKey, true, 840);
-    }
-    if (siteId)
-      await this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`);
-    if (organizationId)
-      await this.cacheService.delPattern(
-        `agent:alerts:org:${organizationId}:*`,
+    const cacheInvalidations: Promise<number>[] = [];
+    if (siteId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:site:${siteId}:*`),
       );
+    }
+    if (organizationId) {
+      cacheInvalidations.push(
+        this.cacheService.delPattern(`agent:alerts:org:${organizationId}:*`),
+      );
+    }
+
+    await Promise.all(cacheInvalidations);
 
     this.logger.log(
       `Util alert [${scope}] ${siteId ? `site ${siteId}` : `org ${organizationId}`}: ${analysis.message}`,

@@ -12,6 +12,7 @@ import {
   ParseIntPipe,
   BadRequestException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AssetService } from './asset.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
@@ -38,11 +39,13 @@ import {
   CreateAssetIssueDto,
   UpdateAssetIssueDto,
 } from './dto/asset-issue.dto';
+import { PaginationQueryDto } from './dto/pagination-query.dto';
 
 interface AuthRequest {
   user: {
-    sub?: number;
-    id?: number;
+    id: number;
+    email: string;
+    organizationSlug?: string | null;
   };
 }
 
@@ -51,25 +54,23 @@ interface AuthRequest {
 export class AssetController {
   constructor(private readonly assetService: AssetService) {}
 
-  // Helper method to extract user ID from JWT
   private getUserId(req: AuthRequest): number {
-    const userId = req.user?.sub || req.user?.id;
-
+    const userId = req.user?.id;
     if (!userId || typeof userId !== 'number') {
       throw new BadRequestException('User ID not found in JWT token');
     }
-
     return userId;
   }
 
-  // Asset Issues Endpoints
   @Post('issues')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async createAssetIssue(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Body() createIssueDto: CreateAssetIssueDto,
   ) {
     const userId = this.getUserId(req);
+
     return this.assetService.createAssetIssue(userId, siteId, createIssueDto);
   }
 
@@ -94,6 +95,7 @@ export class AssetController {
   }
 
   @Put('issues/:issueId')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateAssetIssue(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -110,6 +112,7 @@ export class AssetController {
   }
 
   @Delete('issues/:issueId')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async deleteAssetIssue(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -119,7 +122,42 @@ export class AssetController {
     return this.assetService.deleteAssetIssue(userId, siteId, issueId);
   }
 
+  @Get('audit-logs/all')
+  async getAllAuditLogs(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query() paginationDto: PaginationQueryDto,
+    @Query('actionType') actionType?: AuditActionType,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAllAuditLogs(
+      userId,
+      siteId,
+      paginationDto.page,
+      paginationDto.limit,
+      paginationDto.search,
+      actionType,
+    );
+  }
+
+  @Get('updates/all')
+  async getAllAssetUpdates(
+    @Request() req: AuthRequest,
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query() paginationDto: PaginationQueryDto,
+  ) {
+    const userId = this.getUserId(req);
+    return this.assetService.getAllAssetUpdates(
+      userId,
+      siteId,
+      paginationDto.page,
+      paginationDto.limit,
+      paginationDto.search,
+    );
+  }
+
   @Post()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   async createAsset(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -150,6 +188,7 @@ export class AssetController {
   }
 
   @Put(':assetId')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateAsset(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -166,6 +205,7 @@ export class AssetController {
   }
 
   @Delete(':assetId')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   async deleteAsset(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -176,6 +216,7 @@ export class AssetController {
   }
 
   @Put(':assetId/maintenance')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateMaintenance(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -192,6 +233,7 @@ export class AssetController {
   }
 
   @Put(':assetId/maintenance-schedule')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async updateMaintenanceSchedule(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -208,6 +250,7 @@ export class AssetController {
   }
 
   @Put(':assetId/failure-probability')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateFailureProbability(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -224,7 +267,8 @@ export class AssetController {
   }
 
   @Put(':assetId/health')
-  updateAssetHealth(
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  async updateAssetHealth(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('assetId', ParseIntPipe) assetId: number,
@@ -235,6 +279,7 @@ export class AssetController {
   }
 
   @Put(':assetId/compliance-status')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateComplianceStatus(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -251,6 +296,7 @@ export class AssetController {
   }
 
   @Put(':assetId/criticality')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateCriticality(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -262,6 +308,7 @@ export class AssetController {
   }
 
   @Put(':assetId/asset-state')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateAssetState(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -273,6 +320,7 @@ export class AssetController {
   }
 
   @Put(':assetId/assigned-to')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateAssignedTo(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -284,6 +332,7 @@ export class AssetController {
   }
 
   @Put(':assetId/maintained-by')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateMaintainedBy(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -295,6 +344,7 @@ export class AssetController {
   }
 
   @Post(':assetId/updates')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async createAssetUpdate(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -315,20 +365,20 @@ export class AssetController {
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('assetId', ParseIntPipe) assetId: number,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
+    @Query() paginationDto: PaginationQueryDto,
   ) {
     const userId = this.getUserId(req);
     return this.assetService.getAssetUpdates(
       userId,
       siteId,
       assetId,
-      page || 1,
-      limit || 10,
+      paginationDto.page,
+      paginationDto.limit,
     );
   }
 
   @Delete(':assetId/updates/:updateId')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async deleteAssetUpdate(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -345,6 +395,7 @@ export class AssetController {
   }
 
   @Post(':assetId/documents')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async createAssetDocument(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -365,22 +416,21 @@ export class AssetController {
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('assetId', ParseIntPipe) assetId: number,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-    @Query('search') search?: string,
+    @Query() paginationDto: PaginationQueryDto,
   ) {
     const userId = this.getUserId(req);
     return this.assetService.getAssetDocuments(
       userId,
       siteId,
       assetId,
-      page || 1,
-      limit || 10,
-      search,
+      paginationDto.page,
+      paginationDto.limit,
+      paginationDto.search,
     );
   }
 
   @Delete(':assetId/documents/:documentId')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   async deleteAssetDocument(
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
@@ -401,9 +451,7 @@ export class AssetController {
     @Request() req: AuthRequest,
     @Param('siteId', ParseIntPipe) siteId: number,
     @Param('assetId', ParseIntPipe) assetId: number,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-    @Query('search') search?: string,
+    @Query() paginationDto: PaginationQueryDto,
     @Query('actionType') actionType?: AuditActionType,
   ) {
     const userId = this.getUserId(req);
@@ -411,48 +459,10 @@ export class AssetController {
       userId,
       siteId,
       assetId,
-      page || 1,
-      limit || 10,
-      search,
+      paginationDto.page,
+      paginationDto.limit,
+      paginationDto.search,
       actionType,
-    );
-  }
-
-  @Get('audit-logs/all')
-  async getAllAuditLogs(
-    @Request() req: AuthRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-    @Query('search') search?: string,
-    @Query('actionType') actionType?: AuditActionType,
-  ) {
-    const userId = this.getUserId(req);
-    return this.assetService.getAllAuditLogs(
-      userId,
-      siteId,
-      page || 1,
-      limit || 10,
-      search,
-      actionType,
-    );
-  }
-
-  @Get('updates/all')
-  async getAllAssetUpdates(
-    @Request() req: AuthRequest,
-    @Param('siteId', ParseIntPipe) siteId: number,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-    @Query('search') search?: string,
-  ) {
-    const userId = this.getUserId(req);
-    return this.assetService.getAllAssetUpdates(
-      userId,
-      siteId,
-      page || 1,
-      limit || 10,
-      search,
     );
   }
 }

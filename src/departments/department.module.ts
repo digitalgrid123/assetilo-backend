@@ -9,6 +9,7 @@ import { Asset } from '../asset/entities/asset.entity';
 import { AssetIssue } from '../asset/entities/asset-issue.entity';
 import { AssetAuditLog } from '../asset/entities/asset-audit-log.entity';
 import { CacheModule } from '../cache/cache.module';
+import { SharedModule } from '../shared/shared.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { CacheModule } from '../cache/cache.module';
       SiteMember,
     ]),
     CacheModule,
+    SharedModule,
   ],
   controllers: [DepartmentController],
   providers: [DepartmentService],

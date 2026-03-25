@@ -21,12 +21,24 @@ import { CacheModule } from '../cache/cache.module';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET'),
-        signOptions: {
-          expiresIn: Number(config.get<string>('JWT_EXPIRES_IN')) || '15m',
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = config.get<string>('JWT_SECRET');
+
+        if (!secret) {
+          throw new Error(
+            'JWT_SECRET environment variable is required but not set. ' +
+              'Set it to a long random string before starting the server.',
+          );
+        }
+
+        const expiresIn =
+          Number(config.get<string>('JWT_EXPIRES_IN_SECONDS')) || 900;
+
+        return {
+          secret,
+          signOptions: { expiresIn },
+        };
+      },
     }),
     EmailModule,
     OrganizationModule,

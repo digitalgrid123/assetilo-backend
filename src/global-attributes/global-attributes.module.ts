@@ -15,6 +15,7 @@ import { DefaultAttributesSeeder } from './services/default-attributes.seeder';
 import { HealthStatus } from './entities/health-status.entity';
 import { CacheModule } from '../cache/cache.module';
 import { Asset } from '../asset/entities/asset.entity';
+import { SharedModule } from '../shared/shared.module';
 
 @Module({
   imports: [
@@ -29,8 +30,9 @@ import { Asset } from '../asset/entities/asset.entity';
       Site,
       Organization,
       SiteMember,
-      Asset, // <-- ADD THIS
+      Asset,
     ]),
+    SharedModule,
     CacheModule,
   ],
   controllers: [GlobalAttributesController],

@@ -13,7 +13,7 @@ import {
   InvitationStatus,
   SiteMember,
   SiteMemberRole,
-} from '../entities/site-member.entity'; // Add this import
+} from '../entities/site-member.entity';
 import { CreateOrganizationDto } from '../dto/create-organization.dto';
 import { UpdateOrganizationDto } from '../dto/update-organization.dto';
 import { Site } from '../entities/site.entity';
@@ -41,7 +41,6 @@ const DEFAULT_CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: '$',
 };
 
-// Default configuration values
 const DEFAULT_CONFIG = {
   currency: 'USD',
   currencySymbol: '$',
@@ -178,17 +177,24 @@ export class OrganizationService {
   private async generateUniqueSlug(baseSlug: string): Promise<string> {
     let slug = baseSlug;
     let counter = 1;
+    const MAX_ATTEMPTS = 1000;
 
     let exists = await this.organizationRepository.findOne({
       where: { slug },
     });
 
-    while (exists) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS && exists; attempt++) {
       slug = `${baseSlug}-${counter}`;
       exists = await this.organizationRepository.findOne({
         where: { slug },
       });
       counter++;
+    }
+
+    if (exists) {
+      throw new Error(
+        `Unable to generate unique slug for "${baseSlug}" after ${MAX_ATTEMPTS} attempts`,
+      );
     }
 
     return slug;
@@ -222,7 +228,6 @@ export class OrganizationService {
       );
     }
 
-    // Set default values for configuration fields
     const currency = createOrgDto.currency || DEFAULT_CONFIG.currency;
     const currencySymbol =
       createOrgDto.currencySymbol || this.getCurrencySymbol(currency);
@@ -250,7 +255,19 @@ export class OrganizationService {
       users: [user],
     });
 
-    await this.organizationRepository.save(organization);
+    try {
+      await this.organizationRepository.save(organization);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      if (message.includes('ER_DUP_ENTRY') || message.includes('Duplicate')) {
+        throw new ConflictException(
+          `Organization slug "${slug}" already exists. Please choose a different slug.`,
+        );
+      }
+
+      throw error;
+    }
 
     return {
       message: 'Organization created successfully',
@@ -367,7 +384,6 @@ export class OrganizationService {
       );
     }
 
-    // Update fields conditionally
     if (updateOrgDto.name !== undefined) {
       organization.name = updateOrgDto.name;
     }
@@ -475,7 +491,6 @@ export class OrganizationService {
       .leftJoin('member.user', 'user')
       .where('site.organizationId = :organizationId', { organizationId });
 
-    // Apply filters
     if (status) {
       queryBuilder.andWhere('member.status = :status', {
         status: status.toUpperCase(),
@@ -557,14 +572,11 @@ export class OrganizationService {
     };
   }
 
-  // Add these methods to OrganizationService class
-
   async removeOrganizationMember(
     userId: number,
     organizationId: number,
     memberId: number,
   ) {
-    // Verify user is superadmin
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
@@ -579,7 +591,6 @@ export class OrganizationService {
       );
     }
 
-    // Get the member record
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId },
       relations: ['site'],
@@ -589,14 +600,12 @@ export class OrganizationService {
       throw new NotFoundException('Member not found');
     }
 
-    // Verify the member's site belongs to this organization
     if (member.site.organizationId !== organizationId) {
       throw new ForbiddenException(
         'Member does not belong to this organization',
       );
     }
 
-    // Cannot remove superadmin
     if (member.role === SiteMemberRole.SUPERADMIN) {
       throw new ForbiddenException('Cannot remove superadmin');
     }
@@ -614,7 +623,6 @@ export class OrganizationService {
     organizationId: number,
     memberId: number,
   ) {
-    // Verify user is superadmin
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
@@ -629,7 +637,6 @@ export class OrganizationService {
       );
     }
 
-    // Get the member record
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId },
       relations: ['site', 'site.organization', 'inviter'],
@@ -639,21 +646,18 @@ export class OrganizationService {
       throw new NotFoundException('Member not found');
     }
 
-    // Verify the member's site belongs to this organization
     if (member.site.organizationId !== organizationId) {
       throw new ForbiddenException(
         'Member does not belong to this organization',
       );
     }
 
-    // Only resend for pending invitations
     if (member.status !== InvitationStatus.PENDING) {
       throw new BadRequestException(
         'Can only resend invitations for pending members',
       );
     }
 
-    // Generate new token and expiry - with proper typing
     const invitationToken: string = randomBytes(16).toString('hex');
     const invitationTokenExpiry: Date = new Date();
     invitationTokenExpiry.setDate(invitationTokenExpiry.getDate() + 7);
@@ -662,12 +666,10 @@ export class OrganizationService {
     member.invitationTokenExpiry = invitationTokenExpiry;
     await this.siteMemberRepository.save(member);
 
-    // Get inviter info
     const inviter = await this.userRepository.findOne({
       where: { id: userId },
     });
 
-    // Send email
     await this.emailService.sendSiteInvitation(
       member.email,
       member.site,

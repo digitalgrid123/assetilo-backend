@@ -12,10 +12,9 @@ import { User } from '../../auth/entities/user.entity';
 import { Site } from '../../organization/entities/site.entity';
 import { Organization } from '../../organization/entities/organization.entity';
 
-// Criticality Entity
 @Entity('criticalities')
 @Index(['siteId', 'name'], { unique: true })
-@Index(['systemCode'], { unique: true })
+@Index(['siteId', 'systemCode'], { unique: true })
 export class Criticality {
   @PrimaryGeneratedColumn()
   id: number;

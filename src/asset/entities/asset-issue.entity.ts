@@ -33,8 +33,7 @@ export class AssetIssue {
   description: string | null;
 
   @Column({ type: 'json', nullable: true })
-  imagePaths: string[] | null; // Store array of file paths
-  // Example: ["/uploads/issues/issue-uuid1.jpg", "/uploads/issues/issue-uuid2.png"]
+  imagePaths: string[] | null;
 
   @Column({ type: 'date' })
   reportedDate: Date;

@@ -1,5 +1,3 @@
-// Default attributes configuration for all sites
-
 export const DEFAULT_HEALTH_STATUS = [
   {
     name: 'Good',

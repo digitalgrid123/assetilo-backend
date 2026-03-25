@@ -1,15 +1,14 @@
 import { AlertSeverity } from '../entities/agent-alert.entity';
 
-/** Typed metadata stored on every alert — avoids `as any` casts at save time */
 export interface AlertMetadata {
   affectedAssets?: number[];
   metricValue?: number;
   threshold?: number;
   trend?: string;
   estimatedImpact?: string;
-  /** Used for deduplication lookups via JSON_EXTRACT */
+
   deduplicationKey?: string;
-  // Global-specific
+
   totalSites?: number;
   affectedSites?: number;
   siteSummaries?: Array<{
@@ -24,7 +23,6 @@ export interface AgentAnalysisResult {
   message: string;
   aiAnalysis: string;
   actionRequired: string;
-  /** Deterministic hash key — prevents the same condition firing on every cron tick */
   deduplicationKey?: string;
   metadata: AlertMetadata;
 }
@@ -55,6 +53,15 @@ export interface UtilizationMetrics {
   underutilizedAssets: string[];
 }
 
+export interface ComplianceMetrics {
+  totalAssets: number;
+  compliantAssets: number;
+  nonCompliantAssets: number;
+  complianceRate: number;
+  expiringSoon: number;
+  expiredAssets: number;
+}
+
 export interface AgentThreshold {
   health: {
     minHealthScore: number;
@@ -68,6 +75,11 @@ export interface AgentThreshold {
   utilization: {
     minUtilizationRate: number;
     maxInactiveDays: number;
+  };
+  compliance: {
+    minComplianceRate: number;
+    expiryWarningDays: number;
+    criticalExpiryDays: number;
   };
 }
 
@@ -84,5 +96,10 @@ export const DEFAULT_THRESHOLDS: AgentThreshold = {
   utilization: {
     minUtilizationRate: 0.6,
     maxInactiveDays: 90,
+  },
+  compliance: {
+    minComplianceRate: 0.8, // 80% minimum compliance
+    expiryWarningDays: 30, // Warn 30 days before expiry
+    criticalExpiryDays: 7, // Critical if <7 days to expiry
   },
 };

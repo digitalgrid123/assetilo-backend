@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigModule } from '@nestjs/config';
 import { SeedService } from './seed.service';
 import { SeedController } from './seed.controller';
 import { User } from '../auth/entities/user.entity';
@@ -23,9 +24,12 @@ import { Criticality } from '../global-attributes/entities/criticality.entity';
 import { DefaultAttributesSeeder } from '../global-attributes/services/default-attributes.seeder';
 import { SiteMember } from '../organization/entities/site-member.entity';
 import { FixDefaultAssetStatesService } from './fix-default-asset-states';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
   imports: [
+    ConfigModule,
+    CacheModule,
     TypeOrmModule.forFeature([
       User,
       Organization,
