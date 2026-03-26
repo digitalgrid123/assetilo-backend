@@ -72,7 +72,6 @@ async function bootstrap(): Promise<void> {
   const allowedOrigins = new Set<string>([
     'https://assetilo.com',
     'https://www.assetilo.com',
-    'https://api.assetilo.com',
     ...(process.env.NODE_ENV === 'development'
       ? ['http://localhost:3000']
       : []),
