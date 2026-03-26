@@ -12,7 +12,22 @@ export class LocationSyncService implements OnModuleInit {
   constructor(private locationRepository: LocationRepository) {}
 
   async onModuleInit() {
-    await this.performInitialSync();
+    try {
+      await this.performInitialSync();
+    } catch (error) {
+      this.logger.error(
+        `Failed to perform initial location sync: ${(error as Error).message}`,
+      );
+      // In production, we don't want to block the entire application bootstrap if location sync fails
+      // (e.g. if tables are not yet created).
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.warn(
+          'Location sync failed but application will continue. Please ensure database migrations have been run.',
+        );
+      } else {
+        throw error;
+      }
+    }
   }
 
   private async performInitialSync() {
