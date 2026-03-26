@@ -17,8 +17,9 @@ export enum QuestionType {
 }
 
 const GREETING_PATTERNS = [
-  /^(hi|hello|hey|howdy|greetings|good\s*(morning|afternoon|evening|day)|what'?s\s*up|sup|hiya|yo)\b/i,
+  /^(hi|hello|hey|howdy|greetings|good\s*(morning|afternoon|evening|day)|what'?s\s*up|sup|hiya|yo|bonjour|hola|ciao)\b/i,
   /^(hi+|hello+|hey+)[\s!?.]*$/i,
+  /\b(how are you|how's it going|nice to meet you)\b/i,
 ];
 
 const PEOPLE_KEYWORDS = [
@@ -37,6 +38,9 @@ const PEOPLE_KEYWORDS = [
   'maintained by',
   'worked by',
   'responsible for',
+  'contact',
+  'owner',
+  'worker',
 ];
 
 const DEPARTMENT_KEYWORDS = [
@@ -46,6 +50,8 @@ const DEPARTMENT_KEYWORDS = [
   'division',
   'group',
   'unit',
+  'sector',
+  'branch',
 ];
 
 const GENERIC_QUESTION_PATTERNS = [
@@ -54,6 +60,7 @@ const GENERIC_QUESTION_PATTERNS = [
   /^how (does|do|is|are) (asset |health |compliance |state |status )/i,
   /^(what|how) (is|are) (health score|health status|compliance status|asset state|asset health|asset status)/i,
   /^(can you |please )?(explain|define|describe|tell me) (what |about )?(health|compliance|asset state|asset status)/i,
+  /\b(what does|meaning of|definition of)\b/i,
 ];
 
 const TAG_ID_PATTERN = /\b([A-Z]{2,}-[A-Z0-9-]{3,30})\b/;
@@ -69,13 +76,16 @@ const SITE_KEYWORDS = [
   'locations',
   'branch',
   'branches',
+  'office',
+  'building',
+  'warehouse',
 ];
 
 const SITE_QUERY_PATTERNS: RegExp[] = [
-  /\b(any|which|what)\s+(site|sites|facility|facilities|plant|plants|location|locations)\b/i,
-  /\b(list|show|display|give)\s+(me\s+)?(all\s+)?(site|sites|facility|facilities|plant|plants|location|locations)\b/i,
-  /\b(site|sites|facility|facilities|plant|plants|location|locations)\s+(available|active|accessible|exist|exists)\b/i,
-  /\bavailable\s+(site|sites|facility|facilities|plant|plants|location|locations)\b/i,
+  /\b(any|which|what)\s+(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
+  /\b(list|show|display|give|tell me about|where are)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?(?:the\s+)?(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
+  /\b(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\s+(?:available|availble|availabel|avialable|active|accessible|exist|exists|registered)\b/i,
+  /\b(available|availble|availabel|avialable|accessible)\s+(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
 ];
 
 const STOP_WORDS = new Set([
@@ -135,6 +145,23 @@ const STOP_WORDS = new Set([
   'get',
   'find',
   'check',
+  'available',
+  'availble',
+  'availabel',
+  'avialable',
+  'please',
+  'could',
+  'would',
+  'should',
+  'can',
+  'may',
+  'about',
+  'for',
+  'of',
+  'in',
+  'at',
+  'on',
+  'with',
 ]);
 
 export class QuestionClassifier {
@@ -259,7 +286,10 @@ export class QuestionClassifier {
   }
 
   static extractAssetName(question: string): string | null {
-    if (this.isGenericDefinitionQuestion(question.toLowerCase())) {
+    if (
+      this.isGenericDefinitionQuestion(question.toLowerCase()) ||
+      this.isSiteQuery(question.toLowerCase())
+    ) {
       return null;
     }
 
@@ -290,24 +320,16 @@ export class QuestionClassifier {
         `\\bthe\\s+((?:[A-Za-z0-9][A-Za-z0-9#._()/\\s-]{1,60}?))\\s+(?=[a-z]{3,20}\\b)`,
         'i',
       ),
-      /\basset\s+(?:named?|called)\s+([A-Za-z0-9][A-Za-z0-9#._() /\s-]{1,60}?)(?=[?.!,]|$)/i,
+      /\basset\s+(?:named?|called|with\s+name|tagged)\s+([A-Za-z0-9][A-Za-z0-9#._() /\s-]{1,60}?)(?=[?.!,]|$)/i,
       new RegExp(
-        `\\babout\\s+([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{1,60}?)${STOP_BOUNDARY}`,
+        `\\b(?:about|for|of|on|details\\s+for|info\\s+on|status\\s+of)\\s+([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{1,60}?)${STOP_BOUNDARY}`,
         'i',
       ),
       new RegExp(
-        `\\bfor\\s+([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{1,60}?)${STOP_BOUNDARY}`,
+        `\\b(?:check|show|find|get|fetch|display|look\\s+up|tell\\s+me\\s+about)\\s+(?:the\\s+)?([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{2,60}?)${STOP_BOUNDARY}`,
         'i',
       ),
-      new RegExp(
-        `\\bof\\s+([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{1,60}?)${STOP_BOUNDARY}`,
-        'i',
-      ),
-      new RegExp(
-        `\\b(?:check|show|find|get|fetch|display)\\s+(?:the\\s+)?([A-Za-z0-9][A-Za-z0-9#._()\\s/\\-]{2,60}?)${STOP_BOUNDARY}`,
-        'i',
-      ),
-      /\b([A-Za-z0-9][A-Za-z0-9#._() /\s-]{2,60}?)\s+(?:status|health|info|details|state|condition|report)\b/i,
+      /\b([A-Za-z0-9][A-Za-z0-9#._() /\s-]{2,60}?)\s+(?:status|health|info|details|state|condition|report|score|location|owner|user)\b/i,
     ];
 
     for (const pattern of contextPatterns) {

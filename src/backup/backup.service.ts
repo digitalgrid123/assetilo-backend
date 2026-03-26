@@ -11,7 +11,7 @@ export class BackupService implements OnModuleInit {
   private readonly logger = new Logger(BackupService.name);
   private s3: AWS.S3;
   private readonly backupDir = path.join(process.cwd(), 'backups');
-  private readonly isEnabled =
+  private isEnabled =
     (process.env.BACKUP_ENABLED ?? 'true').toLowerCase() === 'true';
   private readonly dockerContainerName =
     process.env.BACKUP_DOCKER_CONTAINER || 'assetilo_mysql';
@@ -38,8 +38,12 @@ export class BackupService implements OnModuleInit {
       const errorMsg = `Backup service misconfigured. Missing env vars: ${missing.join(', ')}`;
 
       if (process.env.NODE_ENV === 'production') {
-        this.logger.error(`❌ CRITICAL: ${errorMsg}`);
-        throw new Error(errorMsg);
+        this.logger.error(
+          `❌ CRITICAL: ${errorMsg}. Backups will be disabled until fixed.`,
+        );
+        // Instead of throwing, we just disable the service to prevent app crash
+        this.isEnabled = false;
+        return;
       }
 
       this.logger.warn(`⚠️ ${errorMsg} — backups will fail`);

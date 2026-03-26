@@ -91,17 +91,24 @@ export class LocationSyncService implements OnModuleInit {
     let totalStates = 0;
 
     for (const country of countries) {
-      const states = State.getStatesOfCountry(country.isoCode);
+      try {
+        const states = State.getStatesOfCountry(country.isoCode);
 
-      if (states && states.length > 0) {
-        const stateData = states.map((state) => ({
-          isoCode: state.isoCode,
-          name: state.name,
-          countryCode: state.countryCode,
-        }));
+        if (states && states.length > 0) {
+          const stateData = states.map((state) => ({
+            isoCode: state.isoCode,
+            name: state.name,
+            countryCode: state.countryCode,
+          }));
 
-        await this.locationRepository.upsertStates(stateData);
-        totalStates += states.length;
+          await this.locationRepository.upsertStates(stateData);
+          totalStates += states.length;
+        }
+      } catch (error) {
+        this.logger.error(
+          `Failed to sync states for country ${country.isoCode}: ${error instanceof Error ? error.message : 'Unknown'}`,
+        );
+        // Continue with other countries even if one fails
       }
     }
 
@@ -113,23 +120,38 @@ export class LocationSyncService implements OnModuleInit {
     let totalCities = 0;
 
     for (const country of countries) {
-      const states = State.getStatesOfCountry(country.isoCode);
+      try {
+        const states = State.getStatesOfCountry(country.isoCode);
+        if (!states || states.length === 0) continue;
 
-      if (!states || states.length === 0) continue;
+        for (const state of states) {
+          try {
+            const cities = City.getCitiesOfState(
+              country.isoCode,
+              state.isoCode,
+            );
 
-      for (const state of states) {
-        const cities = City.getCitiesOfState(country.isoCode, state.isoCode);
+            if (cities && cities.length > 0) {
+              // Only sync first 500 cities per state to prevent memory/DB issues
+              const cityData = cities.slice(0, 500).map((city) => ({
+                name: city.name,
+                countryCode: country.isoCode,
+                stateCode: state.isoCode,
+              }));
 
-        if (cities && cities.length > 0) {
-          const cityData = cities.slice(0, 1000).map((city) => ({
-            name: city.name,
-            countryCode: country.isoCode,
-            stateCode: state.isoCode,
-          }));
-
-          await this.locationRepository.upsertCities(cityData);
-          totalCities += cityData.length;
+              await this.locationRepository.upsertCities(cityData);
+              totalCities += cityData.length;
+            }
+          } catch (error) {
+            this.logger.error(
+              `Failed to sync cities for state ${state.isoCode} in ${country.isoCode}: ${error instanceof Error ? error.message : 'Unknown'}`,
+            );
+          }
         }
+      } catch (error) {
+        this.logger.error(
+          `Failed to get states for country ${country.isoCode}: ${error instanceof Error ? error.message : 'Unknown'}`,
+        );
       }
     }
 
