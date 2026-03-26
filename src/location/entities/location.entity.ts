@@ -8,7 +8,6 @@ import {
 } from 'typeorm';
 
 @Entity('countries')
-@Index(['isoCode'], { unique: true })
 export class Country {
   @PrimaryGeneratedColumn('uuid')
   id: string;
