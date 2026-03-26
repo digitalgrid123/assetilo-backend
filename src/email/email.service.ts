@@ -31,14 +31,11 @@ export class EmailService implements OnModuleInit {
 
       if (isProduction) {
         this.logger.error(
-          '❌ CRITICAL: Email service required in production but not configured',
+          '❌ CRITICAL: Email service required in production but not configured. Application will continue but email features will fail.',
         );
-        throw new Error(
-          'Email service misconfigured. Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD in production.',
-        );
+      } else {
+        this.logger.warn(errorMsg);
       }
-
-      this.logger.warn(errorMsg);
       return;
     }
 
@@ -47,11 +44,13 @@ export class EmailService implements OnModuleInit {
       port: parseInt(process.env.SMTP_PORT || '587', 10),
       secure: process.env.SMTP_SECURE === 'true',
       auth: { user, pass },
-      connectionTimeout: 5000,
-      socketTimeout: 5000,
+      connectionTimeout: 10000,
+      socketTimeout: 10000,
     });
 
     try {
+      // In production, we don't want to block the entire application bootstrap if SMTP fails.
+      // We log the error but allow the application to start.
       await this.transporter.verify();
       this.logger.log('SMTP connection verified successfully');
     } catch (err) {
@@ -60,11 +59,12 @@ export class EmailService implements OnModuleInit {
         'Check SMTP credentials and host.';
 
       if (isProduction) {
-        this.logger.error('❌ CRITICAL: ' + errorMsg);
-        throw new Error('SMTP verification failed', { cause: err });
+        this.logger.error(
+          '❌ CRITICAL: ' + errorMsg + ' Email sending will likely fail.',
+        );
+      } else {
+        this.logger.warn(errorMsg);
       }
-
-      this.logger.warn(errorMsg);
     }
   }
 

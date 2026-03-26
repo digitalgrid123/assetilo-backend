@@ -65,10 +65,6 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  app.use(cookieParser());
-  app.use(json({ limit: '10mb', strict: true }));
-  app.use(urlencoded({ extended: true, limit: '10mb', parameterLimit: 1000 }));
-
   const allowedOrigins = new Set<string>([
     'https://assetilo.com',
     'https://www.assetilo.com',
@@ -80,7 +76,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: (
       origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
+      callback: (error: Error | null, allow?: boolean) => void,
     ) => {
       if (!origin || allowedOrigins.has(origin)) {
         callback(null, true);
@@ -98,10 +94,17 @@ async function bootstrap(): Promise<void> {
       'X-Requested-With',
       'X-CSRF-Token',
       'X-Organization-Slug',
+      'Origin',
+      'Access-Control-Request-Method',
+      'Access-Control-Request-Headers',
     ],
     exposedHeaders: ['Set-Cookie', 'Authorization'],
     maxAge: CACHE_TTL.LONG,
   });
+
+  app.use(cookieParser());
+  app.use(json({ limit: '10mb', strict: true }));
+  app.use(urlencoded({ extended: true, limit: '10mb', parameterLimit: 1000 }));
 
   app.useGlobalPipes(
     new ValidationPipe({
