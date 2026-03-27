@@ -165,31 +165,6 @@ export class SiteService {
     return org?.createdBy === userId;
   }
 
-  private async canManageSite(
-    userId: number,
-    siteId: number,
-  ): Promise<boolean> {
-    const site = await this.siteRepository.findOne({
-      where: { id: siteId },
-      relations: ['organization'],
-    });
-
-    if (!site) return false;
-
-    if (site.organization.createdBy === userId) return true;
-
-    const member = await this.siteMemberRepository.findOne({
-      where: {
-        siteId,
-        userId,
-        status: InvitationStatus.ACTIVE,
-      },
-      relations: ['site', 'site.organization'],
-    });
-
-    return !!member && member.role !== SiteMemberRole.GENERAL_USER;
-  }
-
   async createSite(
     userId: number,
     organizationId: number,
@@ -306,12 +281,13 @@ export class SiteService {
 
     let query = this.siteRepository
       .createQueryBuilder('site')
+      .leftJoinAndSelect('site.members', 'member', 'member.userId = :userId', {
+        userId,
+      })
       .where('site.organizationId = :organizationId', { organizationId });
 
     if (org.createdBy !== userId) {
-      query = query
-        .innerJoin('site.members', 'members')
-        .andWhere('members.userId = :userId', { userId });
+      query = query.andWhere('member.userId = :userId', { userId });
     }
 
     if (search && search.trim()) {
@@ -333,6 +309,13 @@ export class SiteService {
 
       if (validFields.length > 0) {
         query = query.select(validFields.map((f) => `site.${f}`));
+        // Ensure members are still selected even with explicit fields
+        query = query.addSelect([
+          'member.id',
+          'member.role',
+          'member.userId',
+          'member.siteId',
+        ]);
       }
     }
 
@@ -404,7 +387,10 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    const canManage = await this.canManageSite(userId, siteId);
+    const canManage = await this.permissionService.canManageSite(
+      userId,
+      siteId,
+    );
     if (!canManage) {
       throw new ForbiddenException('Only site/organization admin can update');
     }
@@ -465,7 +451,10 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    const canManage = await this.canManageSite(userId, siteId);
+    const canManage = await this.permissionService.canManageSite(
+      userId,
+      siteId,
+    );
     if (!canManage) {
       throw new ForbiddenException('Only site/organization admin can invite');
     }
@@ -595,7 +584,10 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    const canManage = await this.canManageSite(userId, siteId);
+    const canManage = await this.permissionService.canManageSite(
+      userId,
+      siteId,
+    );
     if (!canManage) {
       throw new ForbiddenException(
         'Only site/organization admin can view members',
@@ -764,7 +756,10 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    const canManage = await this.canManageSite(userId, siteId);
+    const canManage = await this.permissionService.canManageSite(
+      userId,
+      siteId,
+    );
     if (!canManage) {
       throw new ForbiddenException(
         'Only site/organization admin can remove members',
@@ -805,7 +800,10 @@ export class SiteService {
       throw new NotFoundException('Site not found');
     }
 
-    const canManage = await this.canManageSite(userId, siteId);
+    const canManage = await this.permissionService.canManageSite(
+      userId,
+      siteId,
+    );
     if (!canManage) {
       throw new ForbiddenException(
         'Only site/organization admin can resend invitations',

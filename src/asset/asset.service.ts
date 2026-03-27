@@ -295,9 +295,11 @@ export class AssetService {
 
   private async canDelete(userId: number, siteId: number): Promise<boolean> {
     const role = await this.permissionService.checkUserRole(userId, siteId);
-    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
-      role,
-    );
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
   }
 
   private async canRead(userId: number, siteId: number): Promise<boolean> {
@@ -789,7 +791,7 @@ export class AssetService {
   }
 
   async getAssets(userId: number, siteId: number, filterDto: AssetFilterDto) {
-    await this.canRead(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     const page = filterDto.page || 1;
     const limit = Math.min(filterDto.limit || 10, 100);
@@ -798,7 +800,13 @@ export class AssetService {
       throw new BadRequestException('Page must be greater than 0');
     }
 
-    const filterHash = this.generateFilterHash(filterDto);
+    // General users can only see assets assigned to them
+    const effectiveFilterDto = { ...filterDto };
+    if (role === SiteMemberRole.GENERAL_USER) {
+      effectiveFilterDto.assignedToId = userId;
+    }
+
+    const filterHash = this.generateFilterHash(effectiveFilterDto);
     const cacheKey = ASSET_CACHE_KEYS.ASSET_LIST(
       siteId,
       page,
@@ -827,67 +835,67 @@ export class AssetService {
       .where('asset.siteId = :siteId', { siteId })
       .andWhere('asset.isActive = :isActive', { isActive: true });
 
-    if (filterDto.search) {
+    if (effectiveFilterDto.search) {
       query = query.andWhere(
         '(LOWER(asset.name) LIKE LOWER(:search) OR ' +
           'LOWER(asset.assetTagId) LIKE LOWER(:search) OR ' +
           'LOWER(asset.brand) LIKE LOWER(:search) OR ' +
           'LOWER(asset.model) LIKE LOWER(:search))',
-        { search: `%${filterDto.search}%` },
+        { search: `%${effectiveFilterDto.search}%` },
       );
     }
 
-    if (filterDto.categoryId) {
+    if (effectiveFilterDto.categoryId) {
       query = query.andWhere('asset.categoryId = :categoryId', {
-        categoryId: filterDto.categoryId,
+        categoryId: effectiveFilterDto.categoryId,
       });
     }
 
-    if (filterDto.healthStatusId) {
+    if (effectiveFilterDto.healthStatusId) {
       query = query.andWhere('asset.healthStatusId = :healthStatusId', {
-        healthStatusId: filterDto.healthStatusId,
+        healthStatusId: effectiveFilterDto.healthStatusId,
       });
     }
 
-    if (filterDto.complianceStatusId) {
+    if (effectiveFilterDto.complianceStatusId) {
       query = query.andWhere('asset.complianceStatusId = :complianceStatusId', {
-        complianceStatusId: filterDto.complianceStatusId,
+        complianceStatusId: effectiveFilterDto.complianceStatusId,
       });
     }
 
-    if (filterDto.assetStateId) {
+    if (effectiveFilterDto.assetStateId) {
       query = query.andWhere('asset.assetStateId = :assetStateId', {
-        assetStateId: filterDto.assetStateId,
+        assetStateId: effectiveFilterDto.assetStateId,
       });
     }
 
-    if (filterDto.criticalityId) {
+    if (effectiveFilterDto.criticalityId) {
       query = query.andWhere('asset.criticalityId = :criticalityId', {
-        criticalityId: filterDto.criticalityId,
+        criticalityId: effectiveFilterDto.criticalityId,
       });
     }
 
-    if (filterDto.departmentId) {
+    if (effectiveFilterDto.departmentId) {
       query = query.andWhere('asset.departmentId = :departmentId', {
-        departmentId: filterDto.departmentId,
+        departmentId: effectiveFilterDto.departmentId,
       });
     }
 
-    if (filterDto.locationId) {
+    if (effectiveFilterDto.locationId) {
       query = query.andWhere('asset.locationId = :locationId', {
-        locationId: filterDto.locationId,
+        locationId: effectiveFilterDto.locationId,
       });
     }
 
-    if (filterDto.assignedToId) {
+    if (effectiveFilterDto.assignedToId) {
       query = query.andWhere('asset.assignedToId = :assignedToId', {
-        assignedToId: filterDto.assignedToId,
+        assignedToId: effectiveFilterDto.assignedToId,
       });
     }
 
-    if (filterDto.maintainedById) {
+    if (effectiveFilterDto.maintainedById) {
       query = query.andWhere('asset.maintainedById = :maintainedById', {
-        maintainedById: filterDto.maintainedById,
+        maintainedById: effectiveFilterDto.maintainedById,
       });
     }
 
@@ -906,9 +914,10 @@ export class AssetService {
     let filteredAssets = assetsWithMaintenance;
     let filteredTotal = total;
 
-    if (filterDto.maintenanceUpToDate !== undefined) {
+    if (effectiveFilterDto.maintenanceUpToDate !== undefined) {
       filteredAssets = assetsWithMaintenance.filter(
-        (asset) => asset.maintenanceUpToDate === filterDto.maintenanceUpToDate,
+        (asset) =>
+          asset.maintenanceUpToDate === effectiveFilterDto.maintenanceUpToDate,
       );
       filteredTotal = filteredAssets.length;
     }
@@ -942,47 +951,59 @@ export class AssetService {
     siteId: number,
     assetId: number,
   ): Promise<Partial<Asset> & { maintenanceUpToDate?: boolean }> {
-    await this.canRead(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
 
     const cacheKey = ASSET_CACHE_KEYS.ASSET_DETAILS(assetId, siteId);
     const cached = await this.cacheService.get<
       Partial<Asset> & { maintenanceUpToDate?: boolean }
     >(cacheKey);
+
+    let assetDetails: Partial<Asset> & { maintenanceUpToDate?: boolean };
+
     if (cached) {
-      return cached;
+      assetDetails = cached;
+    } else {
+      const asset = await this.assetRepository.findOne({
+        where: { id: assetId, siteId, isActive: true },
+        relations: [
+          'category',
+          'healthStatus',
+          'complianceStatus',
+          'assetState',
+          'department',
+          'location',
+          'criticality',
+          'assignedTo',
+          'maintainedBy',
+          'creator',
+          'updater',
+        ],
+      });
+
+      if (!asset) {
+        throw new NotFoundException('Asset not found');
+      }
+
+      const assetWithMaintenance: Asset & { maintenanceUpToDate: boolean } = {
+        ...asset,
+        maintenanceUpToDate: this.calculateMaintenanceUpToDate(asset),
+      };
+
+      assetDetails = this.formatAssetResponse(assetWithMaintenance);
+      await this.cacheService.set(cacheKey, assetDetails, 600);
     }
 
-    const asset = await this.assetRepository.findOne({
-      where: { id: assetId, siteId, isActive: true },
-      relations: [
-        'category',
-        'healthStatus',
-        'complianceStatus',
-        'assetState',
-        'department',
-        'location',
-        'criticality',
-        'assignedTo',
-        'maintainedBy',
-        'creator',
-        'updater',
-      ],
-    });
-
-    if (!asset) {
-      throw new NotFoundException('Asset not found');
+    // General users can only view assets assigned to them
+    if (
+      role === SiteMemberRole.GENERAL_USER &&
+      assetDetails.assignedTo?.id !== userId
+    ) {
+      throw new ForbiddenException(
+        'General users can only view assets assigned to them',
+      );
     }
 
-    const assetWithMaintenance: Asset & { maintenanceUpToDate: boolean } = {
-      ...asset,
-      maintenanceUpToDate: this.calculateMaintenanceUpToDate(asset),
-    };
-
-    const formatted = this.formatAssetResponse(assetWithMaintenance);
-
-    await this.cacheService.set(cacheKey, formatted, 600);
-
-    return formatted;
+    return assetDetails;
   }
 
   async updateAsset(
@@ -1977,7 +1998,15 @@ export class AssetService {
     search?: string,
     actionType?: AuditActionType,
   ) {
-    await this.canRead(userId, siteId);
+    const isOperator = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
+    if (!isOperator) {
+      throw new ForbiddenException(
+        'Only admin or operator users can view audit logs',
+      );
+    }
 
     const filterHash = this.generateAuditFilterHash(search, actionType);
     const cacheKey = ASSET_CACHE_KEYS.ASSET_AUDIT(
@@ -2072,7 +2101,15 @@ export class AssetService {
     search?: string,
     actionType?: AuditActionType,
   ) {
-    await this.canRead(userId, siteId);
+    const isOperator = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
+    if (!isOperator) {
+      throw new ForbiddenException(
+        'Only admin or operator users can view audit logs',
+      );
+    }
 
     const filterHash = this.generateAuditFilterHash(search, actionType);
     const cacheKey = ASSET_CACHE_KEYS.SITE_AUDIT(
@@ -2419,7 +2456,7 @@ export class AssetService {
     createIssueDto: CreateAssetIssueDto,
     reportedBy: number = userId,
   ) {
-    await this.permissionService.canCreate(userId, siteId);
+    await this.canRead(userId, siteId);
 
     const asset = await this.assetRepository.findOne({
       where: { id: createIssueDto.assetId, siteId, isActive: true },

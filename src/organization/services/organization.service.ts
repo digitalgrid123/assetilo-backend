@@ -473,10 +473,26 @@ export class OrganizationService {
     }
 
     const isSuperAdmin = organization.createdBy === userId;
+    let siteIds: number[] = [];
+
     if (!isSuperAdmin) {
-      throw new ForbiddenException(
-        'Only organization admin can view all members',
-      );
+      const managedSites = await this.siteMemberRepository.find({
+        where: {
+          userId,
+          role: SiteMemberRole.SITE_ADMIN,
+          status: InvitationStatus.ACTIVE,
+          site: { organizationId },
+        },
+        select: ['siteId'],
+      });
+
+      siteIds = managedSites.map((m) => m.siteId);
+
+      if (siteIds.length === 0) {
+        throw new ForbiddenException(
+          'Only organization/site admin can view members',
+        );
+      }
     }
 
     if (page < 1) page = 1;
@@ -490,6 +506,10 @@ export class OrganizationService {
       .innerJoin('member.site', 'site')
       .leftJoin('member.user', 'user')
       .where('site.organizationId = :organizationId', { organizationId });
+
+    if (!isSuperAdmin && siteIds.length > 0) {
+      queryBuilder.andWhere('site.id IN (:...siteIds)', { siteIds });
+    }
 
     if (status) {
       queryBuilder.andWhere('member.status = :status', {
@@ -585,11 +605,7 @@ export class OrganizationService {
       throw new NotFoundException('Organization not found');
     }
 
-    if (organization.createdBy !== userId) {
-      throw new ForbiddenException(
-        'Only organization superadmin can remove members',
-      );
-    }
+    const isSuperAdmin = organization.createdBy === userId;
 
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId },
@@ -604,6 +620,23 @@ export class OrganizationService {
       throw new ForbiddenException(
         'Member does not belong to this organization',
       );
+    }
+
+    if (!isSuperAdmin) {
+      const userSiteRole = await this.siteMemberRepository.findOne({
+        where: {
+          userId,
+          siteId: member.siteId,
+          role: SiteMemberRole.SITE_ADMIN,
+          status: InvitationStatus.ACTIVE,
+        },
+      });
+
+      if (!userSiteRole) {
+        throw new ForbiddenException(
+          'Only organization/site admin can remove members',
+        );
+      }
     }
 
     if (member.role === SiteMemberRole.SUPERADMIN) {
@@ -631,11 +664,7 @@ export class OrganizationService {
       throw new NotFoundException('Organization not found');
     }
 
-    if (organization.createdBy !== userId) {
-      throw new ForbiddenException(
-        'Only organization superadmin can resend invitations',
-      );
-    }
+    const isSuperAdmin = organization.createdBy === userId;
 
     const member = await this.siteMemberRepository.findOne({
       where: { id: memberId },
@@ -650,6 +679,23 @@ export class OrganizationService {
       throw new ForbiddenException(
         'Member does not belong to this organization',
       );
+    }
+
+    if (!isSuperAdmin) {
+      const userSiteRole = await this.siteMemberRepository.findOne({
+        where: {
+          userId,
+          siteId: member.siteId,
+          role: SiteMemberRole.SITE_ADMIN,
+          status: InvitationStatus.ACTIVE,
+        },
+      });
+
+      if (!userSiteRole) {
+        throw new ForbiddenException(
+          'Only organization/site admin can resend invitations',
+        );
+      }
     }
 
     if (member.status !== InvitationStatus.PENDING) {
