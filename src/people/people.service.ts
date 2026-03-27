@@ -677,7 +677,14 @@ export class PeopleService {
       hasPreviousPage: boolean;
     };
   }> {
-    await this.canRead(userId, siteId);
+    const role = await this.permissionService.checkUserRole(userId, siteId);
+
+    // General users can only see their own assigned assets
+    if (role === SiteMemberRole.GENERAL_USER && personId !== userId) {
+      throw new ForbiddenException(
+        'General users can only view their own assigned assets',
+      );
+    }
 
     const isPaginated = page !== undefined || limit !== undefined;
 

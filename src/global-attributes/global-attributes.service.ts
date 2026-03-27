@@ -227,20 +227,16 @@ export class GlobalAttributesService {
     }
 
     const roleChecks = await Promise.all(
-      siteIds.map((siteId) => this.checkUserRole(userId, siteId)),
+      siteIds.map((siteId) =>
+        this.permissionService.checkUserRole(userId, siteId),
+      ),
     );
 
-    const invalidIndices = roleChecks
-      .map((role, index) => ({
-        role,
-        siteId: siteIds[index],
-      }))
-      .filter(
-        ({ role }) =>
-          role !== SiteMemberRole.SUPERADMIN &&
-          role !== SiteMemberRole.SITE_ADMIN,
-      )
-      .map(({ siteId }) => siteId);
+    const invalidIndices = siteIds.filter(
+      (_, index) =>
+        roleChecks[index] !== SiteMemberRole.SUPERADMIN &&
+        roleChecks[index] !== SiteMemberRole.SITE_ADMIN,
+    );
 
     if (invalidIndices.length > 0) {
       throw new ForbiddenException(
@@ -488,7 +484,16 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
+    const canView = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
+
+    if (!canView) {
+      throw new ForbiddenException(
+        'Only admin or operator users can view locations',
+      );
+    }
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -533,13 +538,15 @@ export class GlobalAttributesService {
     locationId: number,
     updateLocationDto: UpdateLocationDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const location = await this.locationRepository.findOne({
@@ -705,13 +712,15 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateComplianceStatusDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const status = await this.complianceStatusRepository.findOne({
@@ -887,13 +896,15 @@ export class GlobalAttributesService {
     statusId: number,
     updateDto: UpdateHealthStatusDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const healthStatus = await this.healthStatusRepository.findOne({
@@ -1059,13 +1070,15 @@ export class GlobalAttributesService {
     stateId: number,
     updateDto: UpdateAssetStateDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const state = await this.assetStateRepository.findOne({
@@ -1266,13 +1279,15 @@ export class GlobalAttributesService {
     criticalityId: number,
     updateDto: UpdateCriticalityDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const criticality = await this.criticalityRepository.findOne({
@@ -1437,13 +1452,15 @@ export class GlobalAttributesService {
     categoryId: number,
     updateDto: UpdateCategoryDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const category = await this.categoryRepository.findOne({
@@ -1557,7 +1574,16 @@ export class GlobalAttributesService {
     siteId: number,
     paginationDto: PaginationDto,
   ) {
-    await this.permissionService.checkUserRole(userId, siteId);
+    const canView = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
+
+    if (!canView) {
+      throw new ForbiddenException(
+        'Only admin or operator users can view departments',
+      );
+    }
 
     const page = paginationDto.page;
     const limit = paginationDto.limit;
@@ -1602,13 +1628,15 @@ export class GlobalAttributesService {
     departmentId: number,
     updateDto: UpdateDepartmentDto,
   ) {
-    const role = await this.permissionService.checkUserRole(userId, siteId);
+    const canUpdate = await this.permissionService.isOperatorOrAbove(
+      userId,
+      siteId,
+    );
 
-    if (
-      role !== SiteMemberRole.SUPERADMIN &&
-      role !== SiteMemberRole.SITE_ADMIN
-    ) {
-      throw new ForbiddenException('Only admin users can update attributes');
+    if (!canUpdate) {
+      throw new ForbiddenException(
+        'Only admin or operator users can update attributes',
+      );
     }
 
     const department = await this.departmentRepository.findOne({

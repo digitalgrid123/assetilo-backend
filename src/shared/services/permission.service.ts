@@ -115,9 +115,11 @@ export class PermissionService {
 
   async canDelete(userId: number, siteId: number): Promise<boolean> {
     const role = await this.checkUserRole(userId, siteId);
-    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
-      role,
-    );
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
   }
 
   async canRead(userId: number, siteId: number): Promise<boolean> {
@@ -126,6 +128,22 @@ export class PermissionService {
   }
 
   async isAdminOrAbove(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
+      role,
+    );
+  }
+
+  async isOperatorOrAbove(userId: number, siteId: number): Promise<boolean> {
+    const role = await this.checkUserRole(userId, siteId);
+    return [
+      SiteMemberRole.SUPERADMIN,
+      SiteMemberRole.SITE_ADMIN,
+      SiteMemberRole.ASSET_OPERATOR,
+    ].includes(role);
+  }
+
+  async canManageSite(userId: number, siteId: number): Promise<boolean> {
     const role = await this.checkUserRole(userId, siteId);
     return [SiteMemberRole.SUPERADMIN, SiteMemberRole.SITE_ADMIN].includes(
       role,

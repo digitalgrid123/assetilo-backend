@@ -67,6 +67,7 @@ export class PromptBuilder {
       assetSiteName?: string;
       lastInsight?: string;
       aggregateContext?: string;
+      totalCount?: number;
 
       person?: PersonPromptData;
       people?: PersonPromptData[];
@@ -107,11 +108,13 @@ export class PromptBuilder {
 
       case QuestionType.AGGREGATE:
       case QuestionType.COMPARISON:
+      case QuestionType.TREND:
         return this.buildAggregatePrompt(
           context.siteName,
           context.isGlobal ?? false,
           context.assets || [],
           context.aggregateContext || 'Multiple assets query',
+          context.totalCount,
           appName,
         );
 
@@ -149,9 +152,36 @@ export class PromptBuilder {
           appName,
         );
 
+      case QuestionType.UNKNOWN:
+        return this.buildUnknownPrompt(
+          context.siteName,
+          context.isGlobal ?? false,
+          appName,
+        );
+
       default:
         return this.buildDefinitionPrompt(appName);
     }
+  }
+
+  private static buildUnknownPrompt(
+    siteName: string,
+    isGlobal: boolean,
+    appName?: string,
+  ): string {
+    const resolvedAppName = appName ?? DEFAULT_APP_NAME;
+    const scope = isGlobal ? 'across all accessible sites' : `at ${siteName}`;
+
+    return `You are ${resolvedAppName}, a smart asset management assistant.
+
+The user asked a question that doesn't clearly match a specific asset, person, or department query ${scope}.
+
+Your goal is to:
+1. Try to answer the question based on general asset management principles if it's a general query.
+2. If the user is asking about "the assets" or "my inventory" generally, provide a high-level summary if any sample data was provided.
+3. If you're completely unsure, politely ask for clarification and suggest what they can ask about (assets, health, maintenance, people, or departments).
+
+Be professional, helpful, and concise.`.trim();
   }
 
   private static buildGreetingPrompt(
@@ -260,6 +290,7 @@ Do NOT ask for a specific asset name — this is a general knowledge question.`.
     isGlobal: boolean,
     assets: AssetPromptData[],
     context: string,
+    totalCount?: number,
     appName?: string,
   ): string {
     const resolvedAppName = appName ?? DEFAULT_APP_NAME;
@@ -268,18 +299,25 @@ Do NOT ask for a specific asset name — this is a general knowledge question.`.
       .map((a, i) => `${i + 1}. ${this.formatAssetBlock(a)}`)
       .join('\n\n');
 
-    return `You are ${resolvedAppName}, a smart asset management assistant.
-You are analyzing ${assets.length} asset(s) ${scope}.
+    const totalInfo =
+      totalCount !== undefined
+        ? `There are a total of ${totalCount} assets in the system for this scope.`
+        : `You are analyzing ${assets.length} asset(s) ${scope}.`;
 
-ASSETS:
+    return `You are ${resolvedAppName}, a smart asset management assistant.
+${totalInfo}
+
+ASSETS (Sample of ${assets.length}):
 ${assetsBlock}
 
 Context: ${context}
 
 INSTRUCTIONS:
 - Provide a clear summary or analysis based on the user's question.
+- Use the total count of ${totalCount ?? assets.length} when answering questions about "how many" or "total" assets.
+- If the sample provided (${assets.length}) is smaller than the total (${totalCount ?? assets.length}), mention that the detailed analysis is based on a sample but acknowledge the true total.
 - Group and compare assets by health, compliance, state, or other relevant attributes.
-- Highlight critical issues (e.g., bad health, non-compliant, high failure probability).
+- Highlight critical issues.
 - Use counts and percentages where helpful.
 - Be concise and actionable.`.trim();
   }

@@ -670,12 +670,12 @@ export class ChatService {
     }
 
     // Handle ordinal queries like: "tell me about the first asset in Office Tower 2"
-    // This is neither a specific asset name/tag nor a pure aggregate query.
-    const firstAssetMatch = question.match(
-      /\bfirst\s+asset\s+(?:in|at)\s+(?:the\s+)?(.+?)(?:[?.!,]|$)/i,
+    const ordinalMatch = question.match(
+      /\b(first|last|latest|newest|oldest)\s+asset\s+(?:in|at)\s+(?:the\s+)?(.+?)(?:[?.!,]|$)/i,
     );
-    if (firstAssetMatch?.[1]) {
-      const siteQuery = firstAssetMatch[1].trim();
+    if (ordinalMatch?.[2]) {
+      const type = ordinalMatch[1].toLowerCase();
+      const siteQuery = ordinalMatch[2].trim();
 
       let resolvedSiteId: number | null;
       let resolvedSiteName: string | null;
@@ -755,13 +755,19 @@ export class ChatService {
         };
       }
 
-      const firstAsset = await this.assetRepository.findOne({
+      const order: { createdAt?: 'ASC' | 'DESC'; purchaseDate?: 'ASC' } = {};
+      if (type === 'first') order.createdAt = 'ASC';
+      else if (type === 'last' || type === 'latest' || type === 'newest')
+        order.createdAt = 'DESC';
+      else if (type === 'oldest') order.purchaseDate = 'ASC';
+
+      const targetAsset = await this.assetRepository.findOne({
         where: { siteId: resolvedSiteId, isActive: true },
-        order: { createdAt: 'ASC' },
+        order,
         select: ['id', 'name'],
       });
 
-      if (!firstAsset) {
+      if (!targetAsset) {
         return {
           content: `No assets found in ${resolvedSiteName ?? 'that site'}.`,
           mode: ResponseMode.NOT_FOUND,
@@ -774,7 +780,7 @@ export class ChatService {
         userId,
         resolvedSiteId,
         resolvedSiteName ?? contextName,
-        firstAsset.name,
+        targetAsset.name,
         question,
         history,
       );
@@ -822,9 +828,10 @@ export class ChatService {
 
     if (
       questionType === QuestionType.AGGREGATE ||
-      questionType === QuestionType.COMPARISON
+      questionType === QuestionType.COMPARISON ||
+      questionType === QuestionType.TREND
     ) {
-      const assets = siteId
+      const { assets, total, stats } = siteId
         ? await this.getAggregateAssets(siteId)
         : await this.getAggregateAssetsGlobal(userId);
 
@@ -841,13 +848,40 @@ export class ChatService {
         appName: this.appName,
         isGlobal: siteId === null,
         assets: assets.map((a) => this.toAssetPromptData(a)),
-        aggregateContext: `Query: ${question}`,
+        totalCount: total,
+        aggregateContext: `Query: ${question}\n\n${stats}`,
       });
 
       const response = await this.callOpenAI(systemPrompt, question, history);
       return {
         content: response.content,
         mode: ResponseMode.AGGREGATE,
+        questionType,
+        tokensUsed: response.tokensUsed,
+      };
+    }
+
+    if (questionType === QuestionType.UNKNOWN) {
+      const { assets, total, stats } = siteId
+        ? await this.getAggregateAssets(siteId)
+        : await this.getAggregateAssetsGlobal(userId);
+
+      const systemPrompt = PromptBuilder.buildSystemPrompt(
+        QuestionType.UNKNOWN,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          assets: assets.map((a) => this.toAssetPromptData(a)),
+          totalCount: total,
+          aggregateContext: `Query: ${question}\n\n${stats}`,
+        },
+      );
+
+      const response = await this.callOpenAI(systemPrompt, question, history);
+      return {
+        content: response.content,
+        mode: ResponseMode.GENERAL,
         questionType,
         tokensUsed: response.tokensUsed,
       };
@@ -1386,7 +1420,9 @@ export class ChatService {
         take: this.chatAssetLimit * 5,
       });
     } else {
-      assets = await this.getAggregateAssetsGlobal(userId);
+      const { assets: globalAssets } =
+        await this.getAggregateAssetsGlobal(userId);
+      assets = globalAssets;
     }
 
     if (assets.length === 0) {
@@ -1755,8 +1791,44 @@ export class ChatService {
     );
   }
 
-  private async getAggregateAssets(siteId: number): Promise<Asset[]> {
-    return this.assetRepository.find({
+  private async getAggregateStats(siteIds: number[]): Promise<string> {
+    if (siteIds.length === 0) return '';
+
+    const stats = (await this.assetRepository
+      .createQueryBuilder('asset')
+      .leftJoin('asset.healthStatus', 'health')
+      .leftJoin('asset.complianceStatus', 'compliance')
+      .select([
+        'COUNT(asset.id) as total',
+        "SUM(CASE WHEN compliance.name LIKE '%non-compliant%' OR compliance.name LIKE '%failed%' THEN 1 ELSE 0 END) as nonCompliant",
+        'SUM(CASE WHEN asset.failureProbability >= 70 THEN 1 ELSE 0 END) as highFailure',
+        "SUM(CASE WHEN health.name LIKE '%critical%' OR health.name LIKE '%bad%' THEN 1 ELSE 0 END) as criticalHealth",
+        "SUM(CASE WHEN health.name LIKE '%warning%' OR health.name LIKE '%fair%' THEN 1 ELSE 0 END) as warningHealth",
+      ])
+      .where('asset.siteId IN (:...siteIds)', { siteIds })
+      .andWhere('asset.isActive = true')
+      .getRawOne()) as {
+      total: string;
+      nonCompliant: string;
+      highFailure: string;
+      criticalHealth: string;
+      warningHealth: string;
+    } | null;
+
+    if (!stats) return '';
+
+    return `DATABASE SUMMARY FOR ALL ASSETS IN THIS SCOPE:
+- Total Assets: ${stats.total || 0}
+- Non-Compliant: ${stats.nonCompliant || 0}
+- High Failure Probability (>= 70%): ${stats.highFailure || 0}
+- Critical Health: ${stats.criticalHealth || 0}
+- Warning/Fair Health: ${stats.warningHealth || 0}`;
+  }
+
+  private async getAggregateAssets(
+    siteId: number,
+  ): Promise<{ assets: Asset[]; total: number; stats: string }> {
+    const [assets, total] = await this.assetRepository.findAndCount({
       where: { siteId, isActive: true },
       relations: [
         'healthStatus',
@@ -1767,17 +1839,21 @@ export class ChatService {
       ],
       take: this.chatAssetLimit,
     });
+    const stats = await this.getAggregateStats([siteId]);
+    return { assets, total, stats };
   }
 
-  private async getAggregateAssetsGlobal(userId: number): Promise<Asset[]> {
+  private async getAggregateAssetsGlobal(
+    userId: number,
+  ): Promise<{ assets: Asset[]; total: number; stats: string }> {
     const memberships = await this.siteMemberRepository.find({
       where: { userId, status: InvitationStatus.ACTIVE },
       select: ['siteId'],
     });
     const siteIds = memberships.map((m) => m.siteId);
-    if (siteIds.length === 0) return [];
+    if (siteIds.length === 0) return { assets: [], total: 0, stats: '' };
 
-    return this.assetRepository.find({
+    const [assets, total] = await this.assetRepository.findAndCount({
       where: { siteId: In(siteIds), isActive: true },
       relations: [
         'site',
@@ -1789,6 +1865,8 @@ export class ChatService {
       ],
       take: this.chatGlobalAssetLimit,
     });
+    const stats = await this.getAggregateStats(siteIds);
+    return { assets, total, stats };
   }
 
   private async saveMessage(

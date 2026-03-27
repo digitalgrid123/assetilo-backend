@@ -162,6 +162,11 @@ const STOP_WORDS = new Set([
   'at',
   'on',
   'with',
+  'first',
+  'last',
+  'latest',
+  'newest',
+  'oldest',
 ]);
 
 export class QuestionClassifier {
@@ -235,7 +240,7 @@ export class QuestionClassifier {
       return QuestionType.TREND;
     }
 
-    return QuestionType.SPECIFIC_ASSET;
+    return QuestionType.UNKNOWN;
   }
 
   static isGreeting(input: string): boolean {

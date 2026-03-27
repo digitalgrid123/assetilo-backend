@@ -66,7 +66,7 @@ const ROLE_PERMISSIONS: Record<SiteMemberRole, PeoplePermission[]> = {
     PeoplePermission.VIEW_ACTIVITY_LOGS,
     PeoplePermission.VIEW_ASSETS,
   ],
-  [SiteMemberRole.GENERAL_USER]: [PeoplePermission.VIEW_PEOPLE],
+  [SiteMemberRole.GENERAL_USER]: [PeoplePermission.VIEW_ASSETS],
 };
 
 @Injectable()
