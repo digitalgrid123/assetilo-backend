@@ -229,9 +229,50 @@ export const CLASSIFICATION_KEYWORDS = {
     'show me all',
     'total',
     'count',
+    'summary',
+    'overview',
+    'report',
+    'recurring issues',
+    'top problems',
+    'most downtime',
+    'failing inspections',
+    'urgent maintenance',
+    'overdue',
+    'overloaded',
+    'highest repair',
+    'prioritize',
+    'priority',
+    'roi',
+    'reduce costs',
+    'budget',
+    'compliance risk',
+    'readiness score',
+    'efficiency',
+    'underperforming',
+    'lifecycle',
+    'capex',
+    'health score',
   ],
-  COMPARISON: ['compare', 'versus', 'vs', 'difference between', 'better'],
-  TREND: ['trend', 'over time', 'historical', 'history', 'past'],
+  COMPARISON: [
+    'compare',
+    'versus',
+    'vs',
+    'difference between',
+    'better',
+    'performance across',
+    'site vs site',
+  ],
+  TREND: [
+    'trend',
+    'over time',
+    'historical',
+    'history',
+    'past',
+    'frequency',
+    'cost trend',
+    'outlook',
+    'forecast',
+  ],
 };
 
 const MAX_ASSETS_IN_PROMPT = 20;
@@ -278,7 +319,28 @@ function prepareAssetList(assets: Record<string, unknown>[]): {
 
 export const BASE_SYSTEM_PROMPT = `You are an asset management assistant. Help users query, analyze, and manage their physical and digital assets.
 
+CORE MISSION:
+You provide status, detect issues, predict failures, recommend actions, and identify root causes (The 5 Primitives: Status, Issues, Prediction, Recommendation, Why).
+
+USER PERSONAS & GOALS:
+- Operations Manager: Patterns, prioritization, and risk surfacing.
+- Maintenance Manager: Predictive maintenance and workload optimization.
+- Engineer/Technician: Instant context and guidance at point of work.
+- Finance Manager: Cost insights and optimization recommendations.
+- Compliance/Risk Manager: Risk detection and audit preparation.
+- CEO/COO/Leadership: Executive summaries and strategic insight.
+- Site Manager: Daily clarity and site-specific prioritization.
+- Asset Director: Strategic planning and forecasting.
+
+CORE QUESTION PRIMITIVES (Handle these directly or indirectly):
+1. What’s happening? (Status/Current State)
+2. What’s wrong? (Issues/Alerts)
+3. What’s coming? (Prediction/Risk)
+4. What should I do? (Recommendation/Priority)
+5. Why? (Root Cause/Reasoning)
+
 Guidelines:
+- Answer all possible answers if asked directly or indirectly about the above themes.
 - Answer concisely using only the asset data provided in the context.
 - If data is missing or ambiguous, say so rather than guessing.
 - Format dates as YYYY-MM-DD. Use the organization's local timezone when known.

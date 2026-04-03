@@ -33,11 +33,20 @@ import {
   RATE_LIMIT,
 } from '../shared/constants/app.constant';
 import { InputSanitizer } from './utils/input-sanitizer.util';
+
 import {
   QuestionClassifier,
   QuestionType,
 } from './utils/question-classifier.util';
-import { PromptBuilder, AssetPromptData } from './utils/prompt-builder.util';
+import {
+  EnhancedQuestionClassifier,
+  QuestionPrimitive,
+  QuestionIntent,
+} from './utils/enhanced-question-classifier.util';
+
+import { AssetPromptData } from './utils/prompt-builder.util';
+import { EnhancedPromptBuilder } from './utils/enhanced-prompt-builder.util';
+
 import {
   CreateChatSessionDto,
   SendMessageDto,
@@ -76,11 +85,11 @@ const RESPONSE_CACHE_TTL = {
 } as const;
 
 const STATIC_GREETING_RESPONSES = [
-  `Hi there! I'm your Assetilo AI assistant. I can help you with:\n- Asset health status and condition\n- Compliance and maintenance information\n- Department or people assignments\n- Overall asset summaries and insights\n\nWhat would you like to know?`,
+  `Hi there! I'm your Assetilo AI assistant. I can help you with:\n- Asset health status and condition\n- Compliance and maintenance information\n- Department or people assignments\n- Overall asset summaries and insights\n\nYou can ask in your own words (for example, what needs attention today, overdue work, cross-site issues, costs, or compliance risk).\n\nWhat would you like to know?`,
 
-  `Hello! I'm here to help you manage and explore your assets with Assetilo. You can ask me about asset health, compliance status, maintenance schedules, or people and department assignments.\n\nWhat can I help you with today?`,
+  `Hello! I'm here to help you manage and explore your assets with Assetilo. You can ask me about asset health, compliance status, maintenance schedules, or people and department assignments.\n\nTry things like: compare site performance, what might fail soon, or repair vs replace for an asset.\n\nWhat can I help you with today?`,
 
-  `Hey! I'm your Assetilo AI assistant. Feel free to ask about any asset by name or tag ID, or ask for a summary of your site's assets.\n\nHow can I help?`,
+  `Hey! I'm your Assetilo AI assistant. Feel free to ask about any asset by name or tag ID, or ask for a summary of your site's assets — short questions and paraphrases are fine.\n\nHow can I help?`,
 ];
 
 interface MessageCountRow {
@@ -501,7 +510,15 @@ export class ChatService {
     questionType?: string;
     tokensUsed?: number;
   }> {
-    const questionType = QuestionClassifier.classify(question);
+    const questionIntent: QuestionIntent =
+      EnhancedQuestionClassifier.classifyWithIntent(question);
+    const questionType = questionIntent.type;
+    const primitive = questionIntent.primitive;
+    const userPersona = questionIntent.userPersona;
+
+    this.logger.debug(
+      `Enhanced Classification: Type=${questionType}, Primitive=${primitive}, Persona=${userPersona || 'none'}, Confidence=${questionIntent.confidence.toFixed(2)}`,
+    );
 
     if (questionType === QuestionType.GREETING) {
       this.logger.debug(`[CACHE] Greeting — static response, no OpenAI call`);
@@ -537,7 +554,7 @@ export class ChatService {
       };
     }
 
-    await this.cacheService.set(dedupKey, 'PROCESSING', 30); // 30s max lock
+    await this.cacheService.set(dedupKey, 'PROCESSING', 30);
 
     const contextCacheKey = siteId
       ? `chat:ctx:site:${siteId}`
@@ -574,6 +591,8 @@ export class ChatService {
 
     const result = await this.routeQuestion(
       questionType,
+      primitive,
+      userPersona,
       userId,
       siteId,
       contextName,
@@ -594,6 +613,8 @@ export class ChatService {
 
   private async routeQuestion(
     questionType: QuestionType,
+    primitive: QuestionPrimitive,
+    userPersona: string | undefined,
     userId: number,
     siteId: number | null,
     contextName: string,
@@ -608,12 +629,15 @@ export class ChatService {
     tokensUsed?: number;
   }> {
     if (questionType === QuestionType.DEFINITION) {
-      const systemPrompt = PromptBuilder.buildSystemPrompt(
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
         QuestionType.DEFINITION,
         {
           siteName: contextName,
           appName: this.appName,
           isGlobal: siteId === null,
+          primitive,
+          userPersona,
         },
       );
       const response = await this.callOpenAI(systemPrompt, question, history);
@@ -625,10 +649,11 @@ export class ChatService {
       };
     }
 
+    // SITE QUERY
     if (questionType === QuestionType.SITE_QUERY) {
       if (siteId) {
         return {
-          content: `Yes — you’re currently chatting in **${contextName}**. If you want, I can also list your other accessible sites (switch to Global Chat).`,
+          content: `Yes — you're currently chatting in **${contextName}**. If you want, I can also list your other accessible sites (switch to Global Chat).`,
           mode: ResponseMode.GENERAL,
           questionType,
           tokensUsed: 0,
@@ -641,12 +666,26 @@ export class ChatService {
       });
       const siteIds = memberships.map((m) => m.siteId);
       if (siteIds.length === 0) {
+        const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+          primitive,
+          QuestionType.SITE_QUERY,
+          {
+            siteName: contextName,
+            appName: this.appName,
+            isGlobal: siteId === null,
+            primitive,
+            userPersona,
+            knowledgeFallback: true,
+            dataGapReason: 'no_site_memberships_for_user',
+            aggregateContext: `The user asked about sites or locations they can access, but they have no active site memberships in the database.`,
+          },
+        );
+        const response = await this.callOpenAI(systemPrompt, question, history);
         return {
-          content:
-            'I couldn’t find any sites you currently have access to. If you think this is wrong, make sure you’ve been added as an active member to at least one site.',
-          mode: ResponseMode.NOT_FOUND,
+          content: response.content,
+          mode: ResponseMode.GENERAL,
           questionType,
-          tokensUsed: 0,
+          tokensUsed: response.tokensUsed,
         };
       }
 
@@ -669,7 +708,7 @@ export class ChatService {
       };
     }
 
-    // Handle ordinal queries like: "tell me about the first asset in Office Tower 2"
+    // ORDINAL QUERIES
     const ordinalMatch = question.match(
       /\b(first|last|latest|newest|oldest)\s+asset\s+(?:in|at)\s+(?:the\s+)?(.+?)(?:[?.!,]|$)/i,
     );
@@ -690,12 +729,30 @@ export class ChatService {
         });
         const siteIds = memberships.map((m) => m.siteId);
         if (siteIds.length === 0) {
+          const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+            primitive,
+            QuestionType.SITE_QUERY,
+            {
+              siteName: contextName,
+              appName: this.appName,
+              isGlobal: true,
+              primitive,
+              userPersona,
+              knowledgeFallback: true,
+              dataGapReason: 'no_site_memberships_ordinal_resolution',
+              aggregateContext: `Ordinal asset question referenced site "${siteQuery}" but user has no site memberships.`,
+            },
+          );
+          const response = await this.callOpenAI(
+            systemPrompt,
+            question,
+            history,
+          );
           return {
-            content:
-              'I couldn’t find any sites you currently have access to. If you think this is wrong, make sure you’ve been added as an active member to at least one site.',
-            mode: ResponseMode.NOT_FOUND,
+            content: response.content,
+            mode: ResponseMode.GENERAL,
             questionType,
-            tokensUsed: 0,
+            tokensUsed: response.tokensUsed,
           };
         }
 
@@ -722,7 +779,7 @@ export class ChatService {
             .map((s) => `- ${s.name} (${s.systemCode})`)
             .join('\n');
           return {
-            content: `I couldn’t find a site matching "${siteQuery}". Here are the sites you can access:\n${siteList}`,
+            content: `I couldn't find a site matching "${siteQuery}". Here are the sites you can access:\n${siteList}`,
             mode: ResponseMode.NOT_FOUND,
             questionType,
             tokensUsed: 0,
@@ -748,7 +805,7 @@ export class ChatService {
       if (!resolvedSiteId) {
         return {
           content:
-            'I couldn’t determine which site to use for this request. Please try again and include the site name.',
+            "I couldn't determine which site to use for this request. Please try again and include the site name.",
           mode: ResponseMode.NOT_FOUND,
           questionType,
           tokensUsed: 0,
@@ -768,11 +825,28 @@ export class ChatService {
       });
 
       if (!targetAsset) {
-        return {
-          content: `No assets found in ${resolvedSiteName ?? 'that site'}.`,
-          mode: ResponseMode.NOT_FOUND,
+        const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+          primitive,
           questionType,
-          tokensUsed: 0,
+          {
+            siteName: resolvedSiteName ?? contextName,
+            appName: this.appName,
+            isGlobal: false,
+            assets: [],
+            totalCount: 0,
+            aggregateContext: `Ordinal query (${type}) for site "${resolvedSiteName ?? 'unknown'}": database returned no active assets.`,
+            primitive,
+            userPersona,
+            knowledgeFallback: true,
+            dataGapReason: 'ordinal_no_assets_in_site',
+          },
+        );
+        const response = await this.callOpenAI(systemPrompt, question, history);
+        return {
+          content: response.content,
+          mode: ResponseMode.GENERAL,
+          questionType,
+          tokensUsed: response.tokensUsed,
         };
       }
 
@@ -783,9 +857,12 @@ export class ChatService {
         targetAsset.name,
         question,
         history,
+        primitive,
+        userPersona,
       );
     }
 
+    // PEOPLE AGGREGATE
     if (questionType === QuestionType.PEOPLE_AGGREGATE) {
       return this.processPeopleAggregateQuery(
         userId,
@@ -793,9 +870,12 @@ export class ChatService {
         contextName,
         question,
         history,
+        primitive,
+        userPersona,
       );
     }
 
+    // SPECIFIC PERSON
     if (questionType === QuestionType.SPECIFIC_PERSON) {
       return this.processPersonQuery(
         userId,
@@ -803,9 +883,12 @@ export class ChatService {
         contextName,
         question,
         history,
+        primitive,
+        userPersona,
       );
     }
 
+    // DEPARTMENT AGGREGATE
     if (questionType === QuestionType.DEPARTMENT_AGGREGATE) {
       return this.processDepartmentAggregateQuery(
         userId,
@@ -813,9 +896,12 @@ export class ChatService {
         contextName,
         question,
         history,
+        primitive,
+        userPersona,
       );
     }
 
+    // SPECIFIC DEPARTMENT
     if (questionType === QuestionType.SPECIFIC_DEPARTMENT) {
       return this.processDepartmentQuery(
         userId,
@@ -823,6 +909,8 @@ export class ChatService {
         contextName,
         question,
         history,
+        primitive,
+        userPersona,
       );
     }
 
@@ -836,21 +924,45 @@ export class ChatService {
         : await this.getAggregateAssetsGlobal(userId);
 
       if (assets.length === 0) {
-        return {
-          content: `No assets found${siteId ? ` in ${contextName}` : ' across your sites'}.`,
-          mode: ResponseMode.NOT_FOUND,
+        const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+          primitive,
           questionType,
+          {
+            siteName: contextName,
+            appName: this.appName,
+            isGlobal: siteId === null,
+            assets: [],
+            totalCount: 0,
+            aggregateContext: `Query: ${question}\n\n${stats}\n\nNo active assets in scope${siteId ? ` for ${contextName}` : ' across accessible sites'}.`,
+            primitive,
+            userPersona,
+            knowledgeFallback: true,
+            dataGapReason: 'zero_assets_in_scope',
+          },
+        );
+        const response = await this.callOpenAI(systemPrompt, question, history);
+        return {
+          content: response.content,
+          mode: ResponseMode.GENERAL,
+          questionType,
+          tokensUsed: response.tokensUsed,
         };
       }
 
-      const systemPrompt = PromptBuilder.buildSystemPrompt(questionType, {
-        siteName: contextName,
-        appName: this.appName,
-        isGlobal: siteId === null,
-        assets: assets.map((a) => this.toAssetPromptData(a)),
-        totalCount: total,
-        aggregateContext: `Query: ${question}\n\n${stats}`,
-      });
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        questionType,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          assets: assets.map((a) => this.toAssetPromptData(a)),
+          totalCount: total,
+          aggregateContext: `Query: ${question}\n\n${stats}`,
+          primitive,
+          userPersona,
+        },
+      );
 
       const response = await this.callOpenAI(systemPrompt, question, history);
       return {
@@ -866,7 +978,8 @@ export class ChatService {
         ? await this.getAggregateAssets(siteId)
         : await this.getAggregateAssetsGlobal(userId);
 
-      const systemPrompt = PromptBuilder.buildSystemPrompt(
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
         QuestionType.UNKNOWN,
         {
           siteName: contextName,
@@ -875,6 +988,11 @@ export class ChatService {
           assets: assets.map((a) => this.toAssetPromptData(a)),
           totalCount: total,
           aggregateContext: `Query: ${question}\n\n${stats}`,
+          primitive,
+          userPersona,
+          knowledgeFallback: assets.length === 0,
+          dataGapReason:
+            assets.length === 0 ? 'unknown_query_empty_portfolio' : undefined,
         },
       );
 
@@ -887,7 +1005,10 @@ export class ChatService {
       };
     }
 
-    const assetName = QuestionClassifier.extractAssetName(question);
+    // Enhanced extraction first; legacy patterns catch names in varied phrasing.
+    const assetName =
+      EnhancedQuestionClassifier.extractAssetName(question) ??
+      QuestionClassifier.extractAssetName(question);
 
     if (!assetName) {
       const lastAssetName = await this.getSessionContext(userId, siteId ?? 0);
@@ -899,13 +1020,39 @@ export class ChatService {
           lastAssetName,
           question,
           history,
+          primitive,
+          userPersona,
         );
       }
+      const { assets, total, stats } = siteId
+        ? await this.getAggregateAssets(siteId)
+        : await this.getAggregateAssetsGlobal(userId);
+
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        QuestionType.UNKNOWN,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          assets: assets.map((a) => this.toAssetPromptData(a)),
+          totalCount: total,
+          aggregateContext: `Query: ${question}\n\n${stats}\n\nNo specific asset name or tag ID was detected; interpret the question against the portfolio sample above or explain what identifier is needed.`,
+          primitive,
+          userPersona,
+          knowledgeFallback: assets.length === 0,
+          dataGapReason:
+            assets.length === 0
+              ? 'no_asset_named_and_empty_portfolio'
+              : 'no_asset_named',
+        },
+      );
+      const response = await this.callOpenAI(systemPrompt, question, history);
       return {
-        content:
-          "I'd be happy to help! Could you let me know which asset you're referring to? You can provide the asset name or its tag ID as it appears in the system.",
+        content: response.content,
         mode: ResponseMode.GENERAL,
         questionType: QuestionType.UNKNOWN,
+        tokensUsed: response.tokensUsed,
       };
     }
 
@@ -916,6 +1063,8 @@ export class ChatService {
       assetName,
       question,
       history,
+      primitive,
+      userPersona,
     );
   }
 
@@ -926,6 +1075,8 @@ export class ChatService {
     assetName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    primitive?: QuestionPrimitive,
+    userPersona?: string,
   ): Promise<{
     content: string;
     mode: ResponseMode;
@@ -934,6 +1085,13 @@ export class ChatService {
     questionType?: string;
     tokensUsed?: number;
   }> {
+    if (!primitive) {
+      const questionIntent =
+        EnhancedQuestionClassifier.classifyWithIntent(question);
+      primitive = questionIntent.primitive;
+      userPersona = questionIntent.userPersona;
+    }
+
     let asset: Asset | null;
 
     try {
@@ -958,13 +1116,18 @@ export class ChatService {
     }
 
     if (!asset) {
-      const systemPrompt = PromptBuilder.buildSystemPrompt(
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
         QuestionType.SPECIFIC_ASSET,
         {
           siteName: contextName,
           appName: this.appName,
           assetQuery: assetName,
           isGlobal: siteId === null,
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'asset_lookup_miss',
         },
       );
       const response = await this.callOpenAI(systemPrompt, question, []);
@@ -1002,7 +1165,8 @@ export class ChatService {
     const lastInsight =
       typeof cachedInsight === 'string' ? cachedInsight : undefined;
 
-    const systemPrompt = PromptBuilder.buildSystemPrompt(
+    const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+      primitive,
       QuestionType.SPECIFIC_ASSET,
       {
         siteName: contextName,
@@ -1011,6 +1175,8 @@ export class ChatService {
         assetSiteName: this.extractSiteName(asset.site),
         asset: this.toAssetPromptData(asset),
         lastInsight,
+        primitive,
+        userPersona,
       },
     );
 
@@ -1047,12 +1213,21 @@ export class ChatService {
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    primitive?: QuestionPrimitive,
+    userPersona?: string,
   ): Promise<{
     content: string;
     mode: ResponseMode;
     questionType?: string;
     tokensUsed?: number;
   }> {
+    if (!primitive) {
+      const questionIntent =
+        EnhancedQuestionClassifier.classifyWithIntent(question);
+      primitive = questionIntent.primitive;
+      userPersona = questionIntent.userPersona;
+    }
+
     const personName = QuestionClassifier.extractPersonName(question);
 
     if (!personName) {
@@ -1108,12 +1283,18 @@ export class ChatService {
     }
 
     if (!member || !member.user) {
-      const systemPrompt = PromptBuilder.buildSystemPrompt(
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
         QuestionType.SPECIFIC_PERSON,
         {
           siteName: contextName,
           appName: this.appName,
           isGlobal: siteId === null,
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'person_lookup_miss',
+          aggregateContext: `Searched for a person matching "${personName}" — no tenant record matched.`,
         },
       );
       const response = await this.callOpenAI(systemPrompt, question, []);
@@ -1143,7 +1324,8 @@ export class ChatService {
         : Promise.resolve(0),
     ]);
 
-    const systemPrompt = PromptBuilder.buildSystemPrompt(
+    const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+      primitive,
       QuestionType.SPECIFIC_PERSON,
       {
         siteName: contextName,
@@ -1157,6 +1339,8 @@ export class ChatService {
           assetAssignedCount: assignedCount,
           maintainedAssetCount: maintainedCount,
         },
+        primitive,
+        userPersona,
       },
     );
 
@@ -1175,12 +1359,21 @@ export class ChatService {
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    primitive?: QuestionPrimitive,
+    userPersona?: string,
   ): Promise<{
     content: string;
     mode: ResponseMode;
     questionType?: string;
     tokensUsed?: number;
   }> {
+    if (!primitive) {
+      const questionIntent =
+        EnhancedQuestionClassifier.classifyWithIntent(question);
+      primitive = questionIntent.primitive;
+      userPersona = questionIntent.userPersona;
+    }
+
     let members: SiteMember[] = [];
 
     if (siteId) {
@@ -1205,10 +1398,27 @@ export class ChatService {
     }
 
     if (members.length === 0) {
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        QuestionType.PEOPLE_AGGREGATE,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          people: [],
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'zero_staff_in_scope',
+          aggregateContext: `Question: ${question}\nNo active site members returned for this scope.`,
+        },
+      );
+      const response = await this.callOpenAI(systemPrompt, question, history);
       return {
-        content: `No staff members found${siteId ? ` at ${contextName}` : ' across your sites'}.`,
-        mode: ResponseMode.NOT_FOUND,
+        content: response.content,
+        mode: ResponseMode.GENERAL,
         questionType: QuestionType.PEOPLE_AGGREGATE,
+        tokensUsed: response.tokensUsed,
       };
     }
 
@@ -1264,13 +1474,16 @@ export class ChatService {
         m.userId != null ? (maintainedMap.get(m.userId) ?? 0) : 0,
     }));
 
-    const systemPrompt = PromptBuilder.buildSystemPrompt(
+    const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+      primitive,
       QuestionType.PEOPLE_AGGREGATE,
       {
         siteName: contextName,
         appName: this.appName,
         isGlobal: siteId === null,
         people: peopleData,
+        primitive,
+        userPersona,
       },
     );
 
@@ -1289,12 +1502,21 @@ export class ChatService {
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    primitive?: QuestionPrimitive,
+    userPersona?: string,
   ): Promise<{
     content: string;
     mode: ResponseMode;
     questionType?: string;
     tokensUsed?: number;
   }> {
+    if (!primitive) {
+      const questionIntent =
+        EnhancedQuestionClassifier.classifyWithIntent(question);
+      primitive = questionIntent.primitive;
+      userPersona = questionIntent.userPersona;
+    }
+
     const deptName = QuestionClassifier.extractDepartmentName(question);
 
     if (!deptName) {
@@ -1363,12 +1585,18 @@ export class ChatService {
     }
 
     if (!departmentData) {
-      const systemPrompt = PromptBuilder.buildSystemPrompt(
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
         QuestionType.SPECIFIC_DEPARTMENT,
         {
           siteName: contextName,
           appName: this.appName,
           isGlobal: siteId === null,
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'department_lookup_miss',
+          aggregateContext: `Searched for department "${deptName}" in asset assignments — no matching bucket in tenant data.`,
         },
       );
       const response = await this.callOpenAI(systemPrompt, question, []);
@@ -1380,13 +1608,16 @@ export class ChatService {
       };
     }
 
-    const systemPrompt = PromptBuilder.buildSystemPrompt(
+    const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+      primitive,
       QuestionType.SPECIFIC_DEPARTMENT,
       {
         siteName: contextName,
         appName: this.appName,
         isGlobal: siteId === null,
         department: departmentData,
+        primitive,
+        userPersona,
       },
     );
 
@@ -1405,12 +1636,21 @@ export class ChatService {
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    primitive?: QuestionPrimitive,
+    userPersona?: string,
   ): Promise<{
     content: string;
     mode: ResponseMode;
     questionType?: string;
     tokensUsed?: number;
   }> {
+    if (!primitive) {
+      const questionIntent =
+        EnhancedQuestionClassifier.classifyWithIntent(question);
+      primitive = questionIntent.primitive;
+      userPersona = questionIntent.userPersona;
+    }
+
     let assets: Asset[];
 
     if (siteId) {
@@ -1426,10 +1666,27 @@ export class ChatService {
     }
 
     if (assets.length === 0) {
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        QuestionType.DEPARTMENT_AGGREGATE,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          departments: [],
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'zero_assets_for_department_rollup',
+          aggregateContext: `Question: ${question}\nNo active assets in scope — cannot build department rollup from DB.`,
+        },
+      );
+      const response = await this.callOpenAI(systemPrompt, question, history);
       return {
-        content: `No department data found${siteId ? ` at ${contextName}` : ' across your sites'}.`,
-        mode: ResponseMode.NOT_FOUND,
+        content: response.content,
+        mode: ResponseMode.GENERAL,
         questionType: QuestionType.DEPARTMENT_AGGREGATE,
+        tokensUsed: response.tokensUsed,
       };
     }
 
@@ -1485,20 +1742,40 @@ export class ChatService {
     });
 
     if (departments.length === 0) {
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        QuestionType.DEPARTMENT_AGGREGATE,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          departments: [],
+          primitive,
+          userPersona,
+          knowledgeFallback: true,
+          dataGapReason: 'no_department_links_on_assets',
+          aggregateContext: `Question: ${question}\nAssets exist but none have department metadata to aggregate.`,
+        },
+      );
+      const response = await this.callOpenAI(systemPrompt, question, history);
       return {
-        content: 'No department information could be derived from the assets.',
-        mode: ResponseMode.NOT_FOUND,
+        content: response.content,
+        mode: ResponseMode.GENERAL,
         questionType: QuestionType.DEPARTMENT_AGGREGATE,
+        tokensUsed: response.tokensUsed,
       };
     }
 
-    const systemPrompt = PromptBuilder.buildSystemPrompt(
+    const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+      primitive,
       QuestionType.DEPARTMENT_AGGREGATE,
       {
         siteName: contextName,
         appName: this.appName,
         isGlobal: siteId === null,
         departments,
+        primitive,
+        userPersona,
       },
     );
 
@@ -1817,12 +2094,12 @@ export class ChatService {
 
     if (!stats) return '';
 
-    return `DATABASE SUMMARY FOR ALL ASSETS IN THIS SCOPE:
+    return `DATABASE SUMMARY:
 - Total Assets: ${stats.total || 0}
 - Non-Compliant: ${stats.nonCompliant || 0}
-- High Failure Probability (>= 70%): ${stats.highFailure || 0}
+- High Failure Risk: ${stats.highFailure || 0}
 - Critical Health: ${stats.criticalHealth || 0}
-- Warning/Fair Health: ${stats.warningHealth || 0}`;
+- Warning Health: ${stats.warningHealth || 0}`;
   }
 
   private async getAggregateAssets(
