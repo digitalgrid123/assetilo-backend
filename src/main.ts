@@ -73,34 +73,37 @@ async function bootstrap(): Promise<void> {
       : []),
   ]);
 
-  app.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (error: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!origin || allowedOrigins.has(origin)) {
-        callback(null, true);
-      } else {
-        logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
-        callback(null, false);
-      }
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Accept',
-      'X-Requested-With',
-      'X-CSRF-Token',
-      'X-Organization-Slug',
-      'Origin',
-      'Access-Control-Request-Method',
-      'Access-Control-Request-Headers',
-    ],
-    exposedHeaders: ['Set-Cookie', 'Authorization'],
-    maxAge: CACHE_TTL.LONG,
-  });
+  // CORS is handled by Nginx in production to avoid double headers
+  if (process.env.NODE_ENV !== 'production') {
+    app.enableCors({
+      origin: (
+        origin: string | undefined,
+        callback: (error: Error | null, allow?: boolean) => void,
+      ) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+        } else {
+          logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
+          callback(null, false);
+        }
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Accept',
+        'X-Requested-With',
+        'X-CSRF-Token',
+        'X-Organization-Slug',
+        'Origin',
+        'Access-Control-Request-Method',
+        'Access-Control-Request-Headers',
+      ],
+      exposedHeaders: ['Set-Cookie', 'Authorization'],
+      maxAge: CACHE_TTL.LONG,
+    });
+  }
 
   app.use(cookieParser());
   app.use(json({ limit: '10mb', strict: true }));
