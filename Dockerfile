@@ -6,8 +6,8 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Use npm ci for faster, more reliable builds
-RUN npm ci
+# Use npm install instead of npm ci since lockfile might be missing or old
+RUN npm install
 
 # Copy source code
 COPY . .
@@ -34,7 +34,7 @@ COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/dist ./dist
 
 # Install ONLY production dependencies
-RUN npm ci --only=production && \
+RUN npm install --only=production && \
     npm cache clean --force
 
 # Create directories for runtime data and set ownership
