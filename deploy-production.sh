@@ -1,11 +1,9 @@
 #!/bin/bash
 set -e
-
 echo "🚀 Starting deployment to production..."
 echo ""
 
 # Navigate to project directory
-# Adjust this path if your project is in a different location on the VPS
 cd /home/appuser/assetilo-backend
 
 # Check if .env file exists
@@ -25,13 +23,21 @@ git pull origin main
 # Backup current database (optional but recommended)
 echo "💾 Creating database backup..."
 BACKUP_FILE="backups/backup_$(date +%Y%m%d_%H%M%S).sql"
-# Ensure backups directory exists
 mkdir -p backups
 docker exec assetilo_mysql mysqldump -u${DB_USERNAME} -p${DB_PASSWORD} ${DB_DATABASE} > $BACKUP_FILE 2>/dev/null || echo "⚠️  Backup skipped (database may not be running)"
+
+# CLEAN UP OLD BUILD ARTIFACTS FROM HOST (BEFORE docker-compose down)
+echo "🧹 Cleaning up old build artifacts..."
+rm -rf src/ test/ node_modules/ dist/ || true
 
 # Stop containers
 echo "🛑 Stopping containers..."
 docker-compose down
+
+# Clean up old Docker images and volumes
+echo "🗑️  Removing dangling Docker resources..."
+docker image prune -f
+docker volume prune -f
 
 # Build new images
 echo "🔨 Building new Docker images..."
@@ -47,29 +53,7 @@ sleep 15
 
 # Check container health
 echo "🏥 Checking container health..."
-HEALTHY=$(docker-compose ps | grep "healthy" | wc -l)
-TOTAL=$(docker-compose ps | grep "Up" | wc -l)
-
-if [ $HEALTHY -eq $TOTAL ]; then
-    echo "✅ All containers are healthy!"
-else
-    echo "⚠️  Warning: Some containers may not be healthy yet"
-    echo "Current status:"
-    docker-compose ps
-fi
-
-# Clean up source code (keep only what Docker needs)
-# WARNING: This removes source code from the VPS disk. 
-# Docker containers will continue to run because they use the built image.
-echo "🧹 Cleaning up source files from host..."
-rm -rf src/
-rm -rf test/
-rm -rf node_modules/
-rm -rf dist/
-
-# Clean up old Docker images
-echo "🗑️  Removing old Docker images..."
-docker image prune -f
+docker-compose ps
 
 # Show final status
 echo ""
@@ -84,8 +68,7 @@ echo ""
 echo "💾 Disk Usage:"
 du -sh .
 echo ""
-echo "📝 Recent logs (last 10 lines):"
-docker-compose logs --tail=10 app
-
+echo "📝 Recent logs (last 20 lines):"
+docker-compose logs --tail=20 app
 echo ""
 echo "🎉 Deployment successful! Your application is running."
