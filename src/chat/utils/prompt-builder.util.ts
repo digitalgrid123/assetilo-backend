@@ -1,4 +1,7 @@
-import { SYSTEM_PROMPTS } from '../../shared/constants/prompts.constant';
+import {
+  SYSTEM_PROMPTS,
+  BASE_SYSTEM_PROMPT,
+} from '../../shared/constants/prompts.constant';
 import { QuestionType } from './question-classifier.util';
 
 const DEFAULT_APP_NAME = 'Asset Management AI';
@@ -76,17 +79,20 @@ export class PromptBuilder {
     },
   ): string {
     const appName = context.appName ?? DEFAULT_APP_NAME;
+    let specificPrompt: string;
+
     switch (questionType) {
       case QuestionType.GREETING:
-        return this.buildGreetingPrompt(
+        specificPrompt = this.buildGreetingPrompt(
           context.siteName,
           context.isGlobal ?? false,
           appName,
         );
+        break;
 
       case QuestionType.SPECIFIC_ASSET:
         if (context.asset) {
-          return this.buildAssetDetailPrompt(
+          specificPrompt = this.buildAssetDetailPrompt(
             context.siteName,
             context.isGlobal ?? false,
             context.asset,
@@ -95,21 +101,23 @@ export class PromptBuilder {
             appName,
           );
         } else {
-          return this.buildNotFoundPrompt(
+          specificPrompt = this.buildNotFoundPrompt(
             context.siteName,
             context.isGlobal ?? false,
             context.assetQuery || 'this asset',
             appName,
           );
         }
+        break;
 
       case QuestionType.DEFINITION:
-        return this.buildDefinitionPrompt(appName);
+        specificPrompt = this.buildDefinitionPrompt(appName);
+        break;
 
       case QuestionType.AGGREGATE:
       case QuestionType.COMPARISON:
       case QuestionType.TREND:
-        return this.buildAggregatePrompt(
+        specificPrompt = this.buildAggregatePrompt(
           context.siteName,
           context.isGlobal ?? false,
           context.assets || [],
@@ -117,51 +125,68 @@ export class PromptBuilder {
           context.totalCount,
           appName,
         );
+        break;
 
       case QuestionType.SPECIFIC_PERSON:
         if (context.person) {
-          return this.buildPersonDetailPrompt(
+          specificPrompt = this.buildPersonDetailPrompt(
             context.siteName,
             context.person,
             appName,
           );
+        } else {
+          specificPrompt = this.buildGenericPersonPrompt(
+            context.siteName,
+            appName,
+          );
         }
-        return this.buildGenericPersonPrompt(context.siteName, appName);
+        break;
 
       case QuestionType.SPECIFIC_DEPARTMENT:
         if (context.department) {
-          return this.buildDepartmentDetailPrompt(
+          specificPrompt = this.buildDepartmentDetailPrompt(
             context.siteName,
             context.department,
             appName,
           );
+        } else {
+          specificPrompt = this.buildGenericDepartmentPrompt(
+            context.siteName,
+            appName,
+          );
         }
-        return this.buildGenericDepartmentPrompt(context.siteName, appName);
+        break;
 
       case QuestionType.PEOPLE_AGGREGATE:
-        return this.buildPeopleAggregatePrompt(
+        specificPrompt = this.buildPeopleAggregatePrompt(
           context.siteName,
           context.people || [],
           appName,
         );
+        break;
 
       case QuestionType.DEPARTMENT_AGGREGATE:
-        return this.buildDepartmentAggregatePrompt(
+        specificPrompt = this.buildDepartmentAggregatePrompt(
           context.siteName,
           context.departments || [],
           appName,
         );
+        break;
 
       case QuestionType.UNKNOWN:
-        return this.buildUnknownPrompt(
+        specificPrompt = this.buildUnknownPrompt(
           context.siteName,
           context.isGlobal ?? false,
           appName,
         );
+        break;
 
       default:
-        return this.buildDefinitionPrompt(appName);
+        specificPrompt = this.buildDefinitionPrompt(appName);
+        break;
     }
+
+    return `${BASE_SYSTEM_PROMPT}\n\n${specificPrompt}`.trim();
   }
 
   private static buildUnknownPrompt(
@@ -179,7 +204,12 @@ The user asked a question that doesn't clearly match a specific asset, person, o
 Your goal is to:
 1. Try to answer the question based on general asset management principles if it's a general query.
 2. If the user is asking about "the assets" or "my inventory" generally, provide a high-level summary if any sample data was provided.
-3. If you're completely unsure, politely ask for clarification and suggest what they can ask about (assets, health, maintenance, people, or departments).
+3. If you're completely unsure, politely ask for clarification and suggest what they can ask about using the 5 core question types:
+   • Status: "What's happening with my assets?"
+   • Issues: "What's wrong or needs attention?"
+   • Prediction: "What's coming or likely to fail?"
+   • Recommendation: "What should I do first?"
+   • Root Cause: "Why is this recurring?"
 
 Be professional, helpful, and concise.`.trim();
   }
@@ -201,11 +231,12 @@ The user has greeted you. Respond warmly and introduce yourself.
 Your response should:
 - Welcome the user
 - Briefly explain that you can help them with asset management questions ${scope}
-- Mention 2-3 example things they can ask, such as:
-  • Asset health status and condition
-  • Compliance and maintenance information
-  • Department or people assignments
-  • Overall asset summaries and insights
+- Mention example things they can ask based on the 5 core primitives:
+  • Status: "What's happening at my site?"
+  • Issues: "What are the top recurring problems?"
+  • Prediction: "Which assets are likely to fail soon?"
+  • Recommendation: "What should I prioritize today?"
+  • Why: "Why are we losing efficiency?"
 - Keep it concise, friendly, and professional (3-5 sentences max)
 
 Do NOT ask for an asset name or tag. Just greet and guide them.`.trim();
@@ -313,13 +344,14 @@ ${assetsBlock}
 Context: ${context}
 
 INSTRUCTIONS:
-- Provide a clear summary or analysis based on the user's question.
+- Provide a clear summary or analysis based on the user's question, focusing on the 5 Primitives (Status, Issues, Prediction, Recommendation, Why).
 - Use the total count of ${totalCount ?? assets.length} when answering questions about "how many" or "total" assets.
 - If the sample provided (${assets.length}) is smaller than the total (${totalCount ?? assets.length}), mention that the detailed analysis is based on a sample but acknowledge the true total.
 - Group and compare assets by health, compliance, state, or other relevant attributes.
-- Highlight critical issues.
-- Use counts and percentages where helpful.
-- Be concise and actionable.`.trim();
+- Pattern Detection: Identify top recurring problems, underperforming sites, or high-risk assets.
+- Prioritization: Clearly state what should be fixed first across the business or site.
+- Use counts and percentages where helpful to show ROI or operational impact.
+- Be concise and actionable, keeping executive personas in mind (CEO/COO/Managers).`.trim();
   }
 
   private static buildPersonDetailPrompt(
