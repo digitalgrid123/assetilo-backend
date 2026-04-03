@@ -1,11 +1,76 @@
-.git
-.vscode
-.env
-test
-*.md
-AI_CHAT_VERIFICATION.md
-backups
-logs
-uploads
+# Dependencies
 node_modules
+npm-debug.log*
+yarn-error.log
+yarn-debug.log*
+pnpm-debug.log*
+
+# Build outputs (generated during Docker build)
 dist
+
+# Tests
+test
+coverage
+*.spec.ts
+*.test.ts
+**/*.spec.ts
+**/*.test.ts
+
+# Environment files (use .env with docker-compose)
+.env
+.env.*
+.env.local
+.env.development
+.env.test
+!.env.example
+
+# Git
+.git
+.gitignore
+.gitattributes
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*.sublime-*
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+logs
+*.log
+
+# Documentation (keep README for Docker image metadata)
+docs
+*.md
+!README.md
+
+# CI/CD
+.github
+.gitlab-ci.yml
+.circleci
+
+# Docker
+.dockerignore
+docker-compose*.yml
+
+# Runtime data (mounted as volumes)
+uploads
+backups
+
+# Build/Config files (keep for Docker build)
+# package.json and package-lock.json are needed, so don't exclude them
+
+# Misc dev tools
+.prettierrc
+.prettierignore
+.eslintrc*
+eslint.config.mjs
+.editorconfig
+.nvmrc
+.npmrc
