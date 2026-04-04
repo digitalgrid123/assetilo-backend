@@ -184,8 +184,13 @@ jobs:
               redis_data:
             EOF
 
-            # Pull latest images and restart container
+            # Stop and remove existing containers (if any)
+            docker-compose down
+
+            # Pull latest images
             docker-compose pull
+
+            # Start containers in detached mode
             docker-compose up -d
 
             # Clean up old images
