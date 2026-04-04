@@ -131,7 +131,7 @@ jobs:
                   - DB_USERNAME=${{ secrets.DB_USERNAME }}
                   - DB_PASSWORD=${{ secrets.DB_PASSWORD }}
                   - DB_DATABASE=${{ secrets.DB_DATABASE }}
-                  - DB_SYNCHRONIZE=true
+                  - DB_SYNCHRONIZE=false
                   - REDIS_HOST=redis
                   - REDIS_PORT=6379
                   - REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
