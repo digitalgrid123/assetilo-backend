@@ -80,9 +80,8 @@ import 'winston-daily-rotate-file';
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_DATABASE || 'asset_management',
       autoLoadEntities: true,
-      synchronize:
-        process.env.DB_SYNCHRONIZE === 'true' ||
-        process.env.NODE_ENV === 'development',
+      synchronize: process.env.NODE_ENV === 'development', // Strictly only in development
+      migrationsRun: process.env.NODE_ENV === 'production', // Auto-run migrations in production
       logging:
         process.env.NODE_ENV === 'development' ? ['error', 'warn'] : false,
       poolSize: parseInt(process.env.DB_POOL_SIZE || '10', 10),
