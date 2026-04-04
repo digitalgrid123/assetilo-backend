@@ -79,10 +79,34 @@ export class BackupService implements OnModuleInit {
       await this.dumpToFile(filepath);
       await this.uploadToS3(filepath, filename);
       this.logger.log(`Backup complete: ${filename}`);
+
+      // Cleanup old local backups, keeping only the most recent one
+      await this.cleanupLocalBackups(filename);
     } catch (error) {
       this.logger.error('❌ Backup failed', error);
-    } finally {
-      await fsp.unlink(filepath).catch(() => {});
+    }
+  }
+
+  private async cleanupLocalBackups(currentFilename: string): Promise<void> {
+    try {
+      const files = await fsp.readdir(this.backupDir);
+      const backupFiles = files.filter(
+        (f) => f.startsWith('backup-') && f.endsWith('.sql'),
+      );
+
+      // Sort by name (which includes the ISO date) in descending order
+      backupFiles.sort((a, b) => b.localeCompare(a));
+
+      // Keep only the current one (the most recent)
+      for (let i = 0; i < backupFiles.length; i++) {
+        const file = backupFiles[i];
+        if (file !== currentFilename) {
+          await fsp.unlink(path.join(this.backupDir, file)).catch(() => {});
+          this.logger.log(`Removed old local backup: ${file}`);
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Failed to cleanup local backups', error);
     }
   }
 
