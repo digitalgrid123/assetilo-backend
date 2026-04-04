@@ -65,11 +65,6 @@ jobs:
             # Login to GitHub Container Registry
             echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-            # Stop and remove ANY existing containers with these names to avoid naming conflicts
-            echo "🛑 Cleaning up existing containers to prevent conflicts..."
-            docker stop assetilo_backend assetilo_mysql assetilo_redis assetilo_redis_commander || true
-            docker rm assetilo_backend assetilo_mysql assetilo_redis assetilo_redis_commander || true
-
             # Create or update docker-compose.yml
             cat <<'EOF' > docker-compose.yml
             version: '3.8'
@@ -202,13 +197,19 @@ jobs:
               redis_data:
             EOF
 
-            # Pull latest images and restart container
-            echo "� Pulling latest images..."
-            docker-compose pull
-            echo "🚀 Starting containers..."
-            docker-compose up -d
+            # Pull latest backend image only
+            echo "📦 Pulling latest backend image..."
+            docker-compose pull app
+
+            echo "🔄 Stopping and removing old backend container..."
+            docker-compose stop app || true
+            docker-compose rm -f app || true
+
+            echo "🚀 Starting new backend container..."
+            docker-compose up -d --no-deps app
 
             # Clean up old images
             echo "🧹 Cleaning up old images..."
             docker image prune -f
+
             echo "✅ Backend deployment completed successfully!"
