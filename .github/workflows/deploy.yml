@@ -205,6 +205,11 @@ jobs:
             docker-compose stop app || true
             docker-compose rm -f app || true
 
+            # Set correct permissions for volumes on the host
+            echo "🔐 Setting volume permissions..."
+            sudo chown -R 1001:1001 ~/app/backend/uploads ~/app/backend/logs ~/app/backend/backups
+            sudo chmod -R 775 ~/app/backend/uploads ~/app/backend/logs ~/app/backend/backups
+
             echo "🚀 Starting new backend container..."
             docker-compose up -d --no-deps app
 
