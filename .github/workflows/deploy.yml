@@ -1,0 +1,192 @@
+name: Deploy Backend to VPS
+
+on:
+  push:
+    branches:
+      - main # Change this to your default branch
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to VPS via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            mkdir -p ~/app/backend
+            cd ~/app/backend
+
+            # Login to GitHub Container Registry
+            echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+            # Create or update docker-compose.yml
+            cat <<EOF > docker-compose.yml
+            version: '3.8'
+            services:
+              mysql:
+                image: mysql:8.0
+                container_name: assetilo_mysql
+                restart: always
+                environment:
+                  - MYSQL_ROOT_PASSWORD=${{ secrets.DB_PASSWORD }}
+                  - MYSQL_DATABASE=${{ secrets.DB_DATABASE }}
+                  - MYSQL_USER=${{ secrets.DB_USERNAME }}
+                  - MYSQL_PASSWORD=${{ secrets.DB_PASSWORD }}
+                ports:
+                  - "3306:3306"
+                volumes:
+                  - mysql_data:/var/lib/mysql
+                networks:
+                  - app-network
+                command: --default-authentication-plugin=mysql_native_password
+
+              redis:
+                image: redis:7-alpine
+                container_name: assetilo_redis
+                restart: always
+                command: redis-server --requirepass ${{ secrets.REDIS_PASSWORD }} --maxmemory 512mb --maxmemory-policy allkeys-lru
+                ports:
+                  - "6379:6379"
+                volumes:
+                  - redis_data:/data
+                networks:
+                  - app-network
+
+              redis-commander:
+                image: rediscommander/redis-commander:latest
+                container_name: assetilo_redis_commander
+                restart: always
+                environment:
+                  - REDIS_HOSTS=local:redis:6379:0:${{ secrets.REDIS_PASSWORD }}
+                ports:
+                  - "8081:8081"
+                depends_on:
+                  - redis
+                networks:
+                  - app-network
+
+              app:
+                image: ghcr.io/${{ env.IMAGE_NAME }}:main
+                container_name: assetilo_backend
+                restart: always
+                environment:
+                  - DB_HOST=mysql
+                  - DB_PORT=3306
+                  - DB_USERNAME=${{ secrets.DB_USERNAME }}
+                  - DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+                  - DB_DATABASE=${{ secrets.DB_DATABASE }}
+                  - REDIS_HOST=redis
+                  - REDIS_PORT=6379
+                  - REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+                  - REDIS_DB=${{ secrets.REDIS_DB || 0 }}
+                  # JWT
+                  - JWT_SECRET=${{ secrets.JWT_SECRET }}
+                  - JWT_EXPIRES_IN=${{ secrets.JWT_EXPIRES_IN }}
+                  # Google
+                  - GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+                  - GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
+                  # SMTP
+                  - SMTP_HOST=${{ secrets.SMTP_HOST }}
+                  - SMTP_PORT=${{ secrets.SMTP_PORT }}
+                  - SMTP_SECURE=${{ secrets.SMTP_SECURE }}
+                  - SMTP_USER=${{ secrets.SMTP_USER }}
+                  - SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}
+                  - SMTP_FROM_EMAIL=${{ secrets.SMTP_FROM_EMAIL }}
+                  # OpenAI
+                  - OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
+                  # Backblaze B2
+                  - B2_ACCESS_KEY=${{ secrets.B2_ACCESS_KEY }}
+                  - B2_SECRET_KEY=${{ secrets.B2_SECRET_KEY }}
+                  - B2_BUCKET_NAME=${{ secrets.B2_BUCKET_NAME }}
+                  - B2_ENDPOINT=${{ secrets.B2_ENDPOINT }}
+                  # Chat & Agent Configuration
+                  - CHAT_RATE_LIMIT_PER_HOUR=${{ secrets.CHAT_RATE_LIMIT_PER_HOUR || 60 }}
+                  - CHAT_MAX_TOKENS=${{ secrets.CHAT_MAX_TOKENS || 2000 }}
+                  - CHAT_TIMEOUT_MS=${{ secrets.CHAT_TIMEOUT_MS || 30000 }}
+                  - AGENT_RUN_INTERVAL_MINUTES=${{ secrets.AGENT_RUN_INTERVAL_MINUTES || 240 }}
+                  - AGENT_MAX_ALERTS_PER_RUN=${{ secrets.AGENT_MAX_ALERTS_PER_RUN || 10 }}
+                  - AGENT_HEALTH_CHECK_ENABLED=${{ secrets.AGENT_HEALTH_CHECK_ENABLED || 'true' }}
+                  - AGENT_USE_AI_ANALYSIS=${{ secrets.AGENT_USE_AI_ANALYSIS || 'true' }}
+                  - AGENT_MAX_AI_CALLS_PER_RUN=${{ secrets.AGENT_MAX_AI_CALLS_PER_RUN || 10 }}
+                  - AGENT_FINANCE_CHECK_ENABLED=${{ secrets.AGENT_FINANCE_CHECK_ENABLED || 'false' }}
+                  - AGENT_UTILIZATION_CHECK_ENABLED=${{ secrets.AGENT_UTILIZATION_CHECK_ENABLED || 'true' }}
+                  - AGENT_COMPLIANCE_CHECK_ENABLED=${{ secrets.AGENT_COMPLIANCE_CHECK_ENABLED || 'true' }}
+                  - AGENT_DAILY_COST_LIMIT=${{ secrets.AGENT_DAILY_COST_LIMIT || 5.0 }}
+                  - AGENT_MONTHLY_COST_LIMIT=${{ secrets.AGENT_MONTHLY_COST_LIMIT || 75.0 }}
+                  - AGENT_DAILY_TOKEN_LIMIT=${{ secrets.AGENT_DAILY_TOKEN_LIMIT || 1000000 }}
+                  # Other
+                  - FRONTEND_URL=${{ secrets.FRONTEND_URL }}
+                  - NODE_ENV=production
+                  - PORT=3000
+                  - ENABLE_SEED_ENDPOINTS=${{ secrets.ENABLE_SEED_ENDPOINTS || 'false' }}
+                ports:
+                  - "3001:3000"
+                depends_on:
+                  - mysql
+                  - redis
+                networks:
+                  - app-network
+                volumes:
+                  - ./uploads:/app/uploads
+                  - ./logs:/app/logs
+                  - ./backups:/app/backups
+
+            networks:
+              app-network:
+                driver: bridge
+
+            volumes:
+              mysql_data:
+              redis_data:
+            EOF
+
+            # Pull latest images and restart container
+            docker compose pull
+            docker compose up -d
+
+            # Clean up old images
+            docker image prune -f
