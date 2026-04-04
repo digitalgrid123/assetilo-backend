@@ -9,4 +9,5 @@ export default () => ({
   DB_POOL_SIZE: parseInt(process.env.DB_POOL_SIZE ?? '10', 10),
   JWT_SECRET: process.env.JWT_SECRET,
   JWT_EXPIRES_IN_SECONDS: process.env.JWT_EXPIRES_IN_SECONDS,
+  DB_SYNCHRONIZE: process.env.DB_SYNCHRONIZE === 'true',
 });
