@@ -71,7 +71,12 @@ export class AssetController {
   ) {
     const userId = this.getUserId(req);
 
-    return this.assetService.createAssetIssue(userId, siteId, createIssueDto);
+    return this.assetService.createAssetIssue(
+      userId,
+      siteId,
+      createIssueDto,
+      createIssueDto.reportedBy,
+    );
   }
 
   @Get('issues')
