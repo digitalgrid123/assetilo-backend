@@ -535,17 +535,17 @@ export class AssetService {
     const lastAsset = await this.assetRepository
       .createQueryBuilder('asset')
       .where('asset.assetTagId LIKE :prefix', {
-        prefix: `${orgInitials}-AST-%`,
+        prefix: `${orgInitials}-%`,
       })
       .orderBy(
-        `CAST(SUBSTRING(asset.assetTagId, ${orgInitials.length + 6}) AS UNSIGNED)`,
+        `CAST(SUBSTRING(asset.assetTagId, ${orgInitials.length + 2}) AS UNSIGNED)`,
         'DESC',
       )
       .getOne();
 
     let startCounter = 1;
     if (lastAsset?.assetTagId) {
-      const match = lastAsset.assetTagId.match(/-AST-(\d+)$/);
+      const match = lastAsset.assetTagId.match(/-(\d+)$/);
       if (match) {
         startCounter = parseInt(match[1], 10) + 1;
       }
@@ -556,7 +556,7 @@ export class AssetService {
       counter <= startCounter + ASSET_TAG.MAX_RETRIES;
       counter++
     ) {
-      const assetTagId = `${orgInitials}-AST-${counter}`;
+      const assetTagId = `${orgInitials}-${String(counter).padStart(4, '0')}`;
 
       const exists = await this.assetRepository.findOne({
         where: { assetTagId },
