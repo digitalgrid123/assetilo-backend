@@ -45,22 +45,30 @@ export class SeedController {
       'false',
     );
 
-    const allowedEnvironments = ['development', 'dev', 'test', 'staging'];
-    const isAllowedEnv = allowedEnvironments.includes(nodeEnv.toLowerCase());
     const isFlagEnabled = seedingEnabled.toLowerCase() === 'true';
 
-    if (!isAllowedEnv || !isFlagEnabled) {
+    if (!isFlagEnabled) {
       this.logger.warn(
         `❌ Seed endpoint access denied. ENV: ${nodeEnv}, Flag: ${seedingEnabled}`,
       );
       throw new ForbiddenException(
-        'Seed endpoints are disabled in this environment',
+        'Seed endpoints are disabled in this environment. Set ENABLE_SEED_ENDPOINTS=true to enable.',
       );
     }
 
-    this.logger.warn(
-      `⚠️ Seed endpoint accessed. ENV: ${nodeEnv}, Flag: ${seedingEnabled}`,
-    );
+    // Warn if enabled in production
+    const allowedEnvironments = ['development', 'dev', 'test', 'staging'];
+    const isDevEnv = allowedEnvironments.includes(nodeEnv.toLowerCase());
+
+    if (!isDevEnv) {
+      this.logger.warn(
+        `⚠️ SEED ENDPOINT ACCESSED IN PRODUCTION (${nodeEnv}). ENABLE_SEED_ENDPOINTS is true.`,
+      );
+    } else {
+      this.logger.warn(
+        `⚠️ Seed endpoint accessed. ENV: ${nodeEnv}, Flag: ${seedingEnabled}`,
+      );
+    }
   }
 
   @Post('demo-data')
