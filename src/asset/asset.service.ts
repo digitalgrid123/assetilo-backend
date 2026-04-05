@@ -520,7 +520,15 @@ export class AssetService {
     return nextMaintenanceDate >= today;
   }
 
-  private async generateAssetTagId(siteId: number): Promise<string> {
+  async checkTagExists(assetTagId: string): Promise<boolean> {
+    const asset = await this.assetRepository.findOne({
+      where: { assetTagId },
+      select: ['id'],
+    });
+    return !!asset;
+  }
+
+  async generateAssetTagId(siteId: number): Promise<string> {
     const site = await this.permissionService.getSiteWithOrg(siteId);
 
     if (!site) {
