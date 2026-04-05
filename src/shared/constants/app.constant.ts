@@ -41,5 +41,5 @@ export const CRON_INTERVALS = {
  */
 export const ASSET_TAG = {
   MAX_RETRIES: 100,
-  PREFIX_LENGTH: 3,
+  PREFIX_LENGTH: 4,
 };

@@ -1084,6 +1084,11 @@ export class SeedService {
       const assetCount = 150;
       const assetEntities: Asset[] = [];
 
+      const orgInitials = org.name
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .substring(0, 4)
+        .toUpperCase();
+
       for (let j = 0; j < assetCount; j++) {
         const category = categories[j % categories.length];
         const priceRange: { min: number; max: number } = this.PRICE_RANGES[
@@ -1096,7 +1101,7 @@ export class SeedService {
         assetEntities.push(
           this.assetRepo.create({
             name: this.ASSET_NAMES[j % this.ASSET_NAMES.length],
-            assetTagId: `ASSET-${site.id}-${String(j + 1).padStart(5, '0')}`,
+            assetTagId: `${orgInitials}-${String(j + 1).padStart(4, '0')}`,
             description: `${category.name} - Asset in operational condition`,
             purchaseDate: this.randomDate(-730, -60),
             purchaseCost: Math.round(purchaseCost * 100) / 100,
