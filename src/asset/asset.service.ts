@@ -2584,6 +2584,21 @@ export class AssetService {
       issue.reportedDate = new Date(updateIssueDto.reportedDate);
     }
 
+    if (updateIssueDto.reportedBy !== undefined) {
+      if (updateIssueDto.reportedBy === null) {
+        throw new BadRequestException('Reporter (reportedBy) cannot be null');
+      }
+      const reporter = await this.userRepository.findOne({
+        where: { id: updateIssueDto.reportedBy },
+      });
+      if (!reporter) {
+        throw new NotFoundException('Reporter user not found');
+      }
+      oldValues.push(`reportedBy: ${issue.reportedBy}`);
+      newValues.push(`reportedBy: ${updateIssueDto.reportedBy}`);
+      issue.reportedBy = updateIssueDto.reportedBy;
+    }
+
     if (updateIssueDto.maintainedBy !== undefined) {
       if (updateIssueDto.maintainedBy !== null) {
         const maintainer = await this.userRepository.findOne({

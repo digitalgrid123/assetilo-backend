@@ -21,6 +21,9 @@ export class CreateAssetIssueDto {
   @IsDateString()
   reportedDate: string;
 
+  @IsInt()
+  reportedBy: number;
+
   @IsOptional()
   @IsString()
   description?: string;
@@ -57,6 +60,10 @@ export class UpdateAssetIssueDto {
   @IsOptional()
   @IsDateString()
   reportedDate?: string;
+
+  @IsOptional()
+  @IsInt()
+  reportedBy?: number;
 
   @IsOptional()
   @IsInt()
