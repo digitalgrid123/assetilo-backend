@@ -99,6 +99,22 @@ export class AssetController {
     return this.assetService.getAssetIssueDetails(userId, siteId, issueId);
   }
 
+  @Get('check-tag')
+  async checkAssetTag(
+    @Param('siteId', ParseIntPipe) siteId: number,
+    @Query('tagId') tagId: string,
+  ) {
+    if (!tagId) return { exists: false };
+    const exists = await this.assetService.checkTagExists(tagId);
+    return { exists };
+  }
+
+  @Get('generate-tag')
+  async generateAssetTag(@Param('siteId', ParseIntPipe) siteId: number) {
+    const tagId = await this.assetService.generateAssetTagId(siteId);
+    return { tagId };
+  }
+
   @Put('issues/:issueId')
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   async updateAssetIssue(
