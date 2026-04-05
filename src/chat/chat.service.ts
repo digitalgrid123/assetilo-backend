@@ -66,15 +66,15 @@ import { OpenAIService } from '../shared/services/openai.service';
 import { AmbiguousAssetError } from './errors/ambiguous-asset.error';
 
 const CHAT_DEFAULTS = {
-  CONVERSATION_HISTORY_PAIRS: 5,
+  CONVERSATION_HISTORY_PAIRS: 10,
   MAX_TOKENS: 2000,
   TIMEOUT_MS: 30_000,
   RATE_LIMIT_PER_HOUR: 60,
-  OPENAI_MODEL: 'gpt-4o-mini',
-  OPENAI_TEMPERATURE: 0.5,
-  APP_NAME: 'Asset Management AI',
-  ASSET_LIMIT: 30,
-  GLOBAL_ASSET_LIMIT: 50,
+  OPENAI_MODEL: 'gpt-4o',
+  OPENAI_TEMPERATURE: 0.7,
+  APP_NAME: 'Assetilo AI Virtual COO',
+  ASSET_LIMIT: 50,
+  GLOBAL_ASSET_LIMIT: 100,
   SESSION_CONTEXT_TTL: 1800,
   LIST_CACHE_TTL: 300,
   CIRCUIT_BREAKER_THRESHOLD: 5,
@@ -1072,6 +1072,18 @@ export class ChatService {
         ? await this.getAggregateAssets(siteId)
         : await this.getAggregateAssetsGlobal(userId);
 
+      const [deptCount, memberCount, siteCount] = await Promise.all([
+        this.departmentRepository.count({
+          where: siteId ? { siteId } : { organization: { createdBy: userId } },
+        }),
+        this.siteMemberRepository.count({
+          where: siteId
+            ? { siteId, status: InvitationStatus.ACTIVE }
+            : { userId, status: InvitationStatus.ACTIVE },
+        }),
+        siteId
+          ? Promise.resolve(1)
+          : this.siteRepository.count({
               where: { organization: { createdBy: userId } },
             }),
       ]);
@@ -1081,7 +1093,12 @@ export class ChatService {
         QuestionType.UNKNOWN,
         {
           siteName: contextName,
-          aggregateContext: `Query: ${question}\n\n${stats}`,
+          appName: this.appName,
+          isGlobal: siteId === null,
+          assets: assets.map((a) => this.toAssetPromptData(a)),
+          totalCount: total,
+          aggregateContext: `Query: ${question}\n\n${stats}
+          Current Snapshot:
           - Total Assets: ${total}
           - Departments: ${deptCount}
           - Active Members: ${memberCount}
