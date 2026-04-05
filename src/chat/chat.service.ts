@@ -22,6 +22,8 @@ import {
   SiteMember,
   InvitationStatus,
 } from '../organization/entities/site-member.entity';
+import { Organization } from '../organization/entities/organization.entity';
+import { Department } from '../global-attributes/entities/department.entity';
 import { CacheService } from '../cache/cache.service';
 import {
   CHAT_CACHE_KEYS,
@@ -161,6 +163,10 @@ export class ChatService {
     private siteMemberRepository: Repository<SiteMember>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(Organization)
+    private organizationRepository: Repository<Organization>,
+    @InjectRepository(Department)
+    private departmentRepository: Repository<Department>,
     private cacheService: CacheService,
     private configService: ConfigService,
     private openaiService: OpenAIService,
@@ -875,6 +881,37 @@ export class ChatService {
       );
     }
 
+    // ORGANIZATIONS
+    if (
+      question.toLowerCase().includes('organization') ||
+      question.toLowerCase().includes('org')
+    ) {
+      const orgs = await this.organizationRepository.find({
+        where: { createdBy: userId },
+        select: ['id', 'name', 'createdAt'],
+      });
+
+      const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+        primitive,
+        QuestionType.UNKNOWN,
+        {
+          siteName: contextName,
+          appName: this.appName,
+          isGlobal: true,
+          aggregateContext: `User is asking about organizations. Found ${orgs.length} organizations: ${orgs.map((o) => o.name).join(', ')}.`,
+          primitive,
+          userPersona,
+        },
+      );
+      const response = await this.callOpenAI(systemPrompt, question, history);
+      return {
+        content: response.content,
+        mode: ResponseMode.GENERAL,
+        questionType: QuestionType.UNKNOWN,
+        tokensUsed: response.tokensUsed,
+      };
+    }
+
     // SPECIFIC PERSON
     if (questionType === QuestionType.SPECIFIC_PERSON) {
       return this.processPersonQuery(
@@ -890,6 +927,34 @@ export class ChatService {
 
     // DEPARTMENT AGGREGATE
     if (questionType === QuestionType.DEPARTMENT_AGGREGATE) {
+      const depts = await this.departmentRepository.find({
+        where: siteId ? { siteId } : { organization: { createdBy: userId } },
+        select: ['id', 'name'],
+      });
+
+      if (depts.length > 0) {
+        const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+          primitive,
+          QuestionType.DEPARTMENT_AGGREGATE,
+          {
+            siteName: contextName,
+            appName: this.appName,
+            isGlobal: siteId === null,
+            departments: depts.map((d) => ({ name: d.name, totalAssets: 0 })),
+            primitive,
+            userPersona,
+            aggregateContext: `User is asking about departments. Found ${depts.length} departments: ${depts.map((d) => d.name).join(', ')}.`,
+          },
+        );
+        const response = await this.callOpenAI(systemPrompt, question, history);
+        return {
+          content: response.content,
+          mode: ResponseMode.AGGREGATE,
+          questionType: QuestionType.DEPARTMENT_AGGREGATE,
+          tokensUsed: response.tokensUsed,
+        };
+      }
+
       return this.processDepartmentAggregateQuery(
         userId,
         siteId,

@@ -8,6 +8,8 @@ import { ChatMessage } from './entities/chat-message.entity';
 import { Asset } from '../asset/entities/asset.entity';
 import { Site } from '../organization/entities/site.entity';
 import { SiteMember } from '../organization/entities/site-member.entity';
+import { Organization } from '../organization/entities/organization.entity';
+import { Department } from '../global-attributes/entities/department.entity';
 import { CacheModule } from '../cache/cache.module';
 import { User } from '../auth/entities/user.entity';
 import { OpenAIService } from '../shared/services/openai.service';
@@ -22,6 +24,8 @@ import { OpenAIService } from '../shared/services/openai.service';
       Site,
       SiteMember,
       User,
+      Organization,
+      Department,
     ]),
     CacheModule,
   ],
