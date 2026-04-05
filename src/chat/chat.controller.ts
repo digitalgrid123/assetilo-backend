@@ -114,6 +114,8 @@ export class ChatController {
 
     return {
       message: 'Message sent successfully',
+      userMessage: result.userMessage,
+      assistantMessage: result.assistantMessage,
       data: result.assistantMessage,
     };
   }
