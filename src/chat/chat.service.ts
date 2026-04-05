@@ -881,15 +881,32 @@ export class ChatService {
       );
     }
 
-    // ORGANIZATIONS
+    // ORGANIZATIONS & MEMBERS
     if (
       question.toLowerCase().includes('organization') ||
-      question.toLowerCase().includes('org')
+      question.toLowerCase().includes('org') ||
+      question.toLowerCase().includes('member')
     ) {
       const orgs = await this.organizationRepository.find({
         where: { createdBy: userId },
         select: ['id', 'name', 'createdAt'],
       });
+
+      const memberships = await this.siteMemberRepository.find({
+        where: { userId, status: InvitationStatus.ACTIVE },
+        select: ['siteId'],
+      });
+      const siteIds = memberships.map((m) => m.siteId);
+
+      let totalMembers = 0;
+      if (siteIds.length > 0) {
+        totalMembers = await this.siteMemberRepository.count({
+          where: { siteId: In(siteIds), status: InvitationStatus.ACTIVE },
+        });
+      }
+
+      const { total: globalTotal } =
+        await this.getAggregateAssetsGlobal(userId);
 
       const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
         primitive,
@@ -898,7 +915,10 @@ export class ChatService {
           siteName: contextName,
           appName: this.appName,
           isGlobal: true,
-          aggregateContext: `User is asking about organizations. Found ${orgs.length} organizations: ${orgs.map((o) => o.name).join(', ')}.`,
+          aggregateContext: `User is asking about organizations or members. 
+          Found ${orgs.length} organizations: ${orgs.map((o) => o.name).join(', ')}.
+          Total active members across accessible sites: ${totalMembers}.
+          Total Assets across organization: ${globalTotal}.`,
           primitive,
           userPersona,
         },
@@ -926,11 +946,18 @@ export class ChatService {
     }
 
     // DEPARTMENT AGGREGATE
-    if (questionType === QuestionType.DEPARTMENT_AGGREGATE) {
+    if (
+      questionType === QuestionType.DEPARTMENT_AGGREGATE ||
+      question.toLowerCase().includes('department')
+    ) {
       const depts = await this.departmentRepository.find({
         where: siteId ? { siteId } : { organization: { createdBy: userId } },
         select: ['id', 'name'],
       });
+
+      const { stats } = siteId
+        ? await this.getAggregateAssets(siteId)
+        : await this.getAggregateAssetsGlobal(userId);
 
       if (depts.length > 0) {
         const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
@@ -943,7 +970,9 @@ export class ChatService {
             departments: depts.map((d) => ({ name: d.name, totalAssets: 0 })),
             primitive,
             userPersona,
-            aggregateContext: `User is asking about departments. Found ${depts.length} departments: ${depts.map((d) => d.name).join(', ')}.`,
+            aggregateContext: `User is asking about departments. 
+            Found ${depts.length} departments: ${depts.map((d) => d.name).join(', ')}.
+            Current Stats: ${stats}.`,
           },
         );
         const response = await this.callOpenAI(systemPrompt, question, history);
@@ -1043,16 +1072,20 @@ export class ChatService {
         ? await this.getAggregateAssets(siteId)
         : await this.getAggregateAssetsGlobal(userId);
 
+              where: { organization: { createdBy: userId } },
+            }),
+      ]);
+
       const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
         primitive,
         QuestionType.UNKNOWN,
         {
           siteName: contextName,
-          appName: this.appName,
-          isGlobal: siteId === null,
-          assets: assets.map((a) => this.toAssetPromptData(a)),
-          totalCount: total,
           aggregateContext: `Query: ${question}\n\n${stats}`,
+          - Total Assets: ${total}
+          - Departments: ${deptCount}
+          - Active Members: ${memberCount}
+          - Sites: ${siteCount}`,
           primitive,
           userPersona,
           knowledgeFallback: assets.length === 0,
