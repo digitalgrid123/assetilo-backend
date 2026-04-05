@@ -43,6 +43,7 @@ import { ComplianceStatus } from '../global-attributes/entities/compliance-statu
 import { AssetState } from '../global-attributes/entities/asset-state.entity';
 import { Criticality } from '../global-attributes/entities/criticality.entity';
 import { DefaultAttributesSeeder } from '../global-attributes/services/default-attributes.seeder';
+import { CacheService } from '../cache/cache.service';
 
 @Injectable()
 export class SeedService {
@@ -73,6 +74,7 @@ export class SeedService {
     @InjectRepository(Criticality)
     private criticalityRepo: Repository<Criticality>,
     private defaultSeeder: DefaultAttributesSeeder,
+    private cacheService: CacheService,
     private dataSource: DataSource,
   ) {}
 
@@ -922,6 +924,19 @@ export class SeedService {
     if (!org)
       throw new NotFoundException('Organization not found for this user');
 
+    // Prevent re-seeding if sites already exist for this organization
+    const existingSitesCount = await this.siteRepo.count({
+      where: { organizationId: org.id },
+    });
+
+    if (existingSitesCount > 0) {
+      return {
+        message:
+          'Seeding skipped: This organization already has data and cannot be re-seeded.',
+        summary: null,
+      };
+    }
+
     const summary = {
       sites: 0,
       siteMembers: 0,
@@ -1304,6 +1319,13 @@ export class SeedService {
       summary.activityLogs += activityEntities.length;
     }
 
+    // Clear all cache after seeding to ensure new data shows up everywhere
+    try {
+      await this.cacheService.flushAll();
+    } catch {
+      // Don't fail seeding if cache clear fails
+    }
+
     return { message: 'Demo data seeded successfully', summary };
   }
 
@@ -1315,6 +1337,13 @@ export class SeedService {
       { userId: user.id },
       { role: SiteMemberRole.SUPERADMIN },
     );
+
+    // Clear all cache as role changes might affect dashboard access/visibility
+    try {
+      await this.cacheService.flushAll();
+    } catch {
+      // Don't fail role update if cache clear fails
+    }
 
     return {
       message: 'Roles updated to SUPERADMIN successfully',

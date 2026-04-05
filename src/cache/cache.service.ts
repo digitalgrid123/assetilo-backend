@@ -169,6 +169,19 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async flushAll(): Promise<void> {
+    if (this.isShuttingDown) return;
+
+    try {
+      await this.redis.flushall();
+      this.logger.log('Redis cache flushed (flushall)');
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to flush Redis: ${errorMessage}`);
+    }
+  }
+
   async exists(key: string): Promise<boolean> {
     if (this.isShuttingDown) return false;
 
