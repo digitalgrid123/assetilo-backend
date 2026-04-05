@@ -2020,12 +2020,8 @@ export class ChatService {
       siteName: asset.site?.name ?? undefined,
       healthStatus: hs?.name ?? undefined,
       healthStatusColor: hs?.color ?? undefined,
-      assetState: asset.assetState?.name
-        ? { name: asset.assetState.name }
-        : undefined,
-      complianceStatus: asset.complianceStatus?.name
-        ? { name: asset.complianceStatus.name }
-        : undefined,
+      assetState: asset.assetState?.name || undefined,
+      complianceStatus: asset.complianceStatus?.name || undefined,
       category: catRel?.name ?? undefined,
       department: deptRel?.name ?? undefined,
       location: locRel?.name ?? undefined,

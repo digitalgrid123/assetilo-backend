@@ -299,9 +299,11 @@ Highlight: Strategic planning, portfolio optimization, lifecycle status, capex i
     lines.push(`Health: ${asset.healthStatus || 'not recorded'}`);
     if (asset.healthScore != null)
       lines.push(`Health Score: ${asset.healthScore}`);
-    lines.push(`State: ${asset.assetState?.name || 'not recorded'}`);
-    lines.push(`Compliance: ${asset.complianceStatus?.name || 'not recorded'}`);
-    if (asset.criticality) lines.push(`Criticality: ${asset.criticality}`);
+
+    lines.push(`State: ${asset.assetState || 'not recorded'}`);
+
+    lines.push(`Compliance: ${asset.complianceStatus || 'not recorded'}`);
+    lines.push(`Criticality: ${asset.criticality || 'not recorded'}`);
 
     lines.push('\n--- ISSUES/RISK ---');
     if (asset.failureProbability != null) {
@@ -361,7 +363,7 @@ Highlight: Strategic planning, portfolio optimization, lifecycle status, capex i
       lines.push('\nDETAILED ASSETS:');
       assets.forEach((asset, i) => {
         lines.push(
-          `${i + 1}. ${asset.name} (${asset.assetTagId || 'No Tag'}) - Health: ${asset.healthStatus || 'N/A'}, State: ${asset.assetState?.name || 'N/A'}`,
+          `${i + 1}. ${asset.name} (${asset.assetTagId || 'No Tag'}) - Health: ${asset.healthStatus || 'N/A'}, State: ${asset.assetState || 'N/A'}`,
         );
       });
     }

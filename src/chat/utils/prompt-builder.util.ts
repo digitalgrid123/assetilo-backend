@@ -13,8 +13,8 @@ export type AssetPromptData = {
   healthScore?: number;
   healthStatus?: string;
   healthStatusColor?: string;
-  assetState?: { name: string };
-  complianceStatus?: { name: string };
+  assetState?: string;
+  complianceStatus?: string;
   category?: string;
   department?: string;
   location?: string;
