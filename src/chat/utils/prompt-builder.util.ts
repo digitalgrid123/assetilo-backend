@@ -482,9 +482,9 @@ Provide clear summaries, comparisons, and insights as relevant.`.trim();
 
     // Status fields
     lines.push(`Health Status: ${asset.healthStatus ?? 'not recorded'}`);
-    lines.push(`Asset State: ${asset.assetState?.name ?? 'not recorded'}`);
+    lines.push(`Asset State: ${asset.assetState ?? 'not recorded'}`);
     lines.push(
-      `Compliance Status: ${asset.complianceStatus?.name ?? 'not recorded'}`,
+      `Compliance Status: ${asset.complianceStatus ?? 'not recorded'}`,
     );
     if (asset.criticality) lines.push(`Criticality: ${asset.criticality}`);
     if (asset.failureProbability != null)
@@ -535,13 +535,10 @@ Provide clear summaries, comparisons, and insights as relevant.`.trim();
       healthScore:
         typeof asset.healthScore === 'number' ? asset.healthScore : undefined,
       assetState:
-        asset.assetState && typeof asset.assetState.name === 'string'
-          ? { name: asset.assetState.name }
-          : undefined,
+        typeof asset.assetState === 'string' ? asset.assetState : undefined,
       complianceStatus:
-        asset.complianceStatus &&
-        typeof asset.complianceStatus.name === 'string'
-          ? { name: asset.complianceStatus.name }
+        typeof asset.complianceStatus === 'string'
+          ? asset.complianceStatus
           : undefined,
       category: asset.category,
       department: asset.department,

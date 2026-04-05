@@ -7,8 +7,8 @@ export interface AssetPromptData {
   name: string;
   siteName?: string;
   healthScore?: number;
-  assetState?: { name: string };
-  complianceStatus?: { name: string };
+  assetState?: string;
+  complianceStatus?: string;
 }
 
 export interface DatabaseModeData {
@@ -138,7 +138,7 @@ Answer using these definitions. If asset-specific, ask user to name the asset.`.
     const assetLines = data.assets
       .map((a, i) => {
         const site = data.isGlobal && a.siteName ? ` [${a.siteName}]` : '';
-        return `${i + 1}. ${a.name}${site}: health=${a.healthScore ?? 'N/A'} state=${a.assetState?.name ?? 'N/A'} compliance=${a.complianceStatus?.name ?? 'N/A'}`;
+        return `${i + 1}. ${a.name}${site}: health=${a.healthScore ?? 'N/A'} state=${a.assetState ?? 'N/A'} compliance=${a.complianceStatus ?? 'N/A'}`;
       })
       .join('\n');
 
