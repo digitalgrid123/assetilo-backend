@@ -82,11 +82,18 @@ export class AuthController {
     return this.authService.updateUser(req.user.id, updateUserDto);
   }
 
+  /**
+   * Logout endpoint - clears all authentication cookies
+   * Must match getCookieOptions() from AuthService for proper clearing
+   */
   @UseGuards(JwtAuthGuard)
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  logout(@Res({ passthrough: true }) res: Response) {
-    return this.authService.logout(res);
+  logout(
+    @Res({ passthrough: true }) res: Response,
+    @Request() req: RequestWithUser,
+  ) {
+    return this.authService.logout(res, req.user.id);
   }
 
   @Post('refresh')
