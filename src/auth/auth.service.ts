@@ -558,9 +558,24 @@ export class AuthService {
     };
   }
 
-  logout(res: Response) {
+  logout(res: Response, userId?: number) {
+    // Clear all auth cookies using the same options as setAuthCookie
     this.clearAuthCookie(res);
-    return { message: 'Logged out successfully' };
+
+    // Invalidate user caches if userId is provided
+    if (userId) {
+      this.invalidateUserCaches(userId).catch((err) => {
+        this.logger.warn(
+          `Failed to invalidate caches for user ${userId}:`,
+          err,
+        );
+      });
+    }
+
+    return {
+      success: true,
+      message: 'Logged out successfully',
+    };
   }
 
   async refreshToken(refreshToken: string, res: Response) {
