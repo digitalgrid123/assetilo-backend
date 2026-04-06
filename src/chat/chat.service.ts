@@ -250,10 +250,13 @@ export class ChatService {
       }
     }
 
+    const now = new Date();
     const session = this.sessionRepository.create({
       userId,
       siteId: createDto.siteId ?? null,
       title,
+      createdAt: now,
+      updatedAt: now,
     });
 
     const saved = await this.sessionRepository.save(session);
