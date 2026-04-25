@@ -86,6 +86,7 @@ const SITE_QUERY_PATTERNS: RegExp[] = [
   /\b(list|show|display|give|tell me about|where are)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?(?:the\s+)?(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
   /\b(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\s+(?:available|availble|availabel|avialable|active|accessible|exist|exists|registered)\b/i,
   /\b(available|availble|availabel|avialable|accessible)\s+(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
+  /\b(how many|count of|total number of|number of)\s+(?:our\s+)?(?:the\s+)?(site|sites|facility|facilities|plant|plants|location|locations|building|warehouse)\b/i,
 ];
 
 const STOP_WORDS = new Set([

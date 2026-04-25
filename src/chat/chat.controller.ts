@@ -18,6 +18,7 @@ import {
   CreateChatSessionDto,
   SendMessageDto,
   UpdateSessionDto,
+  DeleteSessionDto,
   GetSessionsDto,
   GetMessagesDto,
 } from './dto/chat.dto';
@@ -80,6 +81,8 @@ export class ChatController {
       userId,
       sessionId,
       updateDto,
+      updateDto.organizationId,
+      updateDto.siteId,
     );
     return {
       message: 'Session updated successfully',
@@ -91,9 +94,15 @@ export class ChatController {
   async deleteSession(
     @Request() req: AuthRequest,
     @Param('sessionId', ParseIntPipe) sessionId: number,
+    @Query() dto: DeleteSessionDto,
   ) {
     const userId = this.getUserId(req);
-    await this.chatService.deleteSession(userId, sessionId);
+    await this.chatService.deleteSession(
+      userId,
+      sessionId,
+      dto.organizationId,
+      dto.siteId,
+    );
     return {
       message: 'Session deleted successfully',
     };

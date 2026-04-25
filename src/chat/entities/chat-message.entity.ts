@@ -28,7 +28,7 @@ export class ChatMessage {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column()
+  @Column({ type: 'int' })
   sessionId: number;
 
   @Column({

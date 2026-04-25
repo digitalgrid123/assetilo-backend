@@ -17,7 +17,7 @@ let logger: WinstonLoggerService;
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, {
-    logger: false,
+    logger: ['error', 'warn', 'log'],
   });
 
   const winstonLogger = app.get<Logger>(WINSTON_MODULE_PROVIDER);
@@ -37,6 +37,8 @@ async function bootstrap(): Promise<void> {
     process.exit(1);
   }
 
+  const isProduction = process.env.NODE_ENV === 'production';
+
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -45,6 +47,16 @@ async function bootstrap(): Promise<void> {
           styleSrc: ["'self'", "'unsafe-inline'"],
           scriptSrc: ["'self'"],
           imgSrc: ["'self'", 'data:', 'https:'],
+          connectSrc: [
+            "'self'",
+            'https://api.assetilo.com',
+            'https://assetilo.com',
+            ...(!isProduction ? ['http://localhost:3000'] : []),
+          ],
+          fontSrc: ["'self'", 'https:', 'data:'],
+          objectSrc: ["'none'"],
+          mediaSrc: ["'self'"],
+          frameSrc: ["'none'"],
         },
       },
       hsts: {
@@ -52,6 +64,10 @@ async function bootstrap(): Promise<void> {
         includeSubDomains: true,
         preload: true,
       },
+      xssFilter: true,
+      noSniff: true,
+      hidePoweredBy: true,
+      frameguard: { action: 'deny' },
     }),
   );
 
@@ -68,9 +84,8 @@ async function bootstrap(): Promise<void> {
   const allowedOrigins = new Set<string>([
     'https://assetilo.com',
     'https://www.assetilo.com',
-    ...(process.env.NODE_ENV === 'development'
-      ? ['http://localhost:3000']
-      : []),
+    'https://app.assetilo.com',
+    ...(!isProduction ? ['http://localhost:3000'] : []),
   ]);
 
   // CORS is handled by Nginx in production to avoid double headers

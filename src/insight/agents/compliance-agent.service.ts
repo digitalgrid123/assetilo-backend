@@ -630,6 +630,7 @@ export class ComplianceAgentService {
           threshold: DEFAULT_THRESHOLDS.compliance.minComplianceRate,
           trend: 'declining',
           estimatedImpact: this.estimateImpact(data),
+          tasks: this.generateComplianceTasks(data),
         },
       };
 
@@ -754,8 +755,81 @@ export class ComplianceAgentService {
               : 0,
         trend: 'declining',
         estimatedImpact: this.estimateImpact(data),
+        tasks: this.generateComplianceTasks(data),
       },
     };
+  }
+
+  private generateComplianceTasks(
+    data: ComplianceAnalysisData,
+  ): Array<{
+    id: string;
+    title: string;
+    info: string;
+    assignee?: string;
+    status: 'pending' | 'approved' | 'ignored';
+    actionLabel?: string;
+  }> {
+    const tasks: Array<{
+      id: string;
+      title: string;
+      info: string;
+      assignee?: string;
+      status: 'pending' | 'approved' | 'ignored';
+      actionLabel?: string;
+    }> = [];
+
+    if (data.type === 'asset_critical_compliance') {
+      tasks.push({
+        id: `compliance-task-${Date.now()}-1`,
+        title: `Renew warranty for ${data.assetName || 'asset'}`,
+        info:
+          (data.daysUntilExpiry ?? 0) < 0
+            ? 'Already expired'
+            : `Expiring in ${data.daysUntilExpiry} days`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (
+      data.type === 'low_compliance' ||
+      data.type === 'org_low_compliance'
+    ) {
+      tasks.push({
+        id: `compliance-task-${Date.now()}-2`,
+        title: 'Conduct compliance audit',
+        info: `${Math.round((data.rate ?? 0) * 100)}% compliance rate`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+      tasks.push({
+        id: `compliance-task-${Date.now()}-3`,
+        title: 'Review non-compliant assets',
+        info: `${data.count ?? 0} assets affected`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (data.type === 'expiring_soon') {
+      tasks.push({
+        id: `compliance-task-${Date.now()}-4`,
+        title: 'Bulk warranty renewal',
+        info: `${data.expiringSoon ?? 0} assets expiring soon`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    // If no specific tasks, add a general one
+    if (tasks.length === 0) {
+      tasks.push({
+        id: `compliance-task-${Date.now()}-general`,
+        title: 'General compliance review',
+        info: 'Awaiting review',
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    return tasks;
   }
 
   private async createAlert(

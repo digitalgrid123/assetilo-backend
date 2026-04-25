@@ -13,6 +13,7 @@ import { Department } from '../global-attributes/entities/department.entity';
 import { CacheModule } from '../cache/cache.module';
 import { User } from '../auth/entities/user.entity';
 import { OpenAIService } from '../shared/services/openai.service';
+import { AgentAlert } from '../insight/entities/agent-alert.entity';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { OpenAIService } from '../shared/services/openai.service';
       User,
       Organization,
       Department,
+      AgentAlert,
     ]),
     CacheModule,
   ],

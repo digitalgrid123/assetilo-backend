@@ -27,6 +27,7 @@ import { HealthModule } from './health/health.module';
 import configuration from './config/configuration';
 import { validationSchema } from './config/validation';
 import { LoggerMiddleware } from './shared/middleware/logger.middleware';
+import { CsrfMiddleware } from './shared/middleware/csrf.middleware';
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 import 'winston-daily-rotate-file';
@@ -137,6 +138,6 @@ import 'winston-daily-rotate-file';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(LoggerMiddleware).forRoutes('*');
+    consumer.apply(LoggerMiddleware, CsrfMiddleware).forRoutes('*');
   }
 }

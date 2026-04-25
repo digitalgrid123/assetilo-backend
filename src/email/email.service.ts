@@ -39,13 +39,15 @@ export class EmailService implements OnModuleInit {
       return;
     }
 
+    const port = parseInt(process.env.SMTP_PORT || '587', 10);
     this.transporter = nodemailer.createTransport({
       host,
-      port: parseInt(process.env.SMTP_PORT || '587', 10),
+      port,
       secure: process.env.SMTP_SECURE === 'true',
       auth: { user, pass },
       connectionTimeout: 10000,
       socketTimeout: 10000,
+      ...(port === 587 && { requireTLS: true }),
     });
 
     try {
@@ -54,8 +56,9 @@ export class EmailService implements OnModuleInit {
       await this.transporter.verify();
       this.logger.log('SMTP connection verified successfully');
     } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
       const errorMsg =
-        `⚠️ SMTP connection verification failed: ${(err as Error).message}. ` +
+        `⚠️ SMTP connection verification failed: ${errorMessage}. ` +
         'Check SMTP credentials and host.';
 
       if (isProduction) {
@@ -83,17 +86,22 @@ export class EmailService implements OnModuleInit {
     code: string,
   ): Promise<{ success: boolean }> {
     const transport = this.ensureTransporter();
+    const fromEmail = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
     try {
       await transport.sendMail({
-        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+        from: `"Assetilo" <${fromEmail}>`,
         to: email,
         subject: 'Your Verification Code',
         html: this.getVerificationEmailTemplate(code),
       });
       return { success: true };
     } catch (error) {
-      this.logger.error('Error sending verification email:', error);
-      throw new Error('Failed to send verification email', { cause: error });
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      this.logger.error(`Error sending verification email to ${email}:`, error);
+      throw new Error(`Failed to send verification email: ${errorMessage}`, {
+        cause: error,
+      });
     }
   }
 
@@ -105,9 +113,10 @@ export class EmailService implements OnModuleInit {
     inviterName?: string,
   ): Promise<{ success: boolean }> {
     const transport = this.ensureTransporter();
+    const fromEmail = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
     try {
       await transport.sendMail({
-        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+        from: `"Assetilo" <${fromEmail}>`,
         to: email,
         subject: `Invitation to join ${escapeHtml(site.name)}`,
         html: this.getSiteInvitationTemplate(

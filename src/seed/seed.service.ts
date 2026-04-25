@@ -924,19 +924,6 @@ export class SeedService {
     if (!org)
       throw new NotFoundException('Organization not found for this user');
 
-    // Prevent re-seeding if sites already exist for this organization
-    const existingSitesCount = await this.siteRepo.count({
-      where: { organizationId: org.id },
-    });
-
-    if (existingSitesCount > 0) {
-      return {
-        message:
-          'Seeding skipped: This organization already has data and cannot be re-seeded.',
-        summary: null,
-      };
-    }
-
     const summary = {
       sites: 0,
       siteMembers: 0,

@@ -7,25 +7,44 @@ export const CHAT_CACHE_KEYS = {
   SESSION: (sessionId: number) => `chat:session:${sessionId}`,
 
   /** Exact key for a specific paginated page — use for GET/SET */
-  SESSION_LIST: (userId: number, siteId: number, page: number, limit: number) =>
-    `chat:sessions:user:${userId}:site:${siteId}:p${page}:l${limit}`,
+  SESSION_LIST: (
+    userId: number,
+    organizationId: number,
+    siteId: number,
+    page: number,
+    limit: number,
+  ) =>
+    `chat:sessions:user:${userId}:org:${organizationId}:site:${siteId}:p${page}:l${limit}`,
 
   /** Prefix for delPattern() — busts all pages for this user+site */
-  SESSION_LIST_PREFIX: (userId: number, siteId: number) =>
-    `chat:sessions:user:${userId}:site:${siteId}:`,
+  SESSION_LIST_PREFIX: (
+    userId: number,
+    organizationId: number,
+    siteId: number,
+  ) => `chat:sessions:user:${userId}:org:${organizationId}:site:${siteId}:`,
 
   MESSAGE: (messageId: number) => `chat:message:${messageId}`,
 
   /** Exact key for a specific paginated page — use for GET/SET */
-  MESSAGE_LIST: (sessionId: number, page: number, limit: number) =>
-    `chat:messages:session:${sessionId}:p${page}:l${limit}`,
+  MESSAGE_LIST: (
+    sessionId: number,
+    organizationId: number,
+    siteId: number,
+    page: number,
+    limit: number,
+  ) =>
+    `chat:messages:session:${sessionId}:org:${organizationId}:site:${siteId}:p${page}:l${limit}`,
 
   /** Prefix for delPattern() — busts all pages for this session */
-  MESSAGE_LIST_PREFIX: (sessionId: number) =>
-    `chat:messages:session:${sessionId}:`,
+  MESSAGE_LIST_PREFIX: (
+    sessionId: number,
+    organizationId: number,
+    siteId: number,
+  ) =>
+    `chat:messages:session:${sessionId}:org:${organizationId}:site:${siteId}:`,
 
-  USER_CONTEXT: (userId: number, siteId: number) =>
-    `chat:context:user:${userId}:site:${siteId}`,
+  USER_CONTEXT: (userId: number, organizationId: number, siteId: number) =>
+    `chat:context:user:${userId}:org:${organizationId}:site:${siteId}`,
 
   ASSET_NAMES: (siteId: number) => `chat:asset:names:${siteId}`,
 
