@@ -559,12 +559,29 @@ export class ChatService {
     );
 
     try {
-      // Delete all messages first (foreign key constraints)
-      await this.messageRepository.clear();
-      // Delete all sessions
-      await this.sessionRepository.clear();
-      // Delete all agent alerts
-      await this.alertRepository.clear();
+      // Use QueryBuilder for deletion to avoid TRUNCATE foreign key constraint issues
+      // and TypeORM's "Empty criteria" restriction on repository.delete({})
+
+      // 1. Delete all messages first (child of sessions)
+      await this.messageRepository
+        .createQueryBuilder()
+        .delete()
+        .from(ChatMessage)
+        .execute();
+
+      // 2. Delete all sessions
+      await this.sessionRepository
+        .createQueryBuilder()
+        .delete()
+        .from(ChatSession)
+        .execute();
+
+      // 3. Delete all agent alerts
+      await this.alertRepository
+        .createQueryBuilder()
+        .delete()
+        .from(AgentAlert)
+        .execute();
 
       // Clear all related caches
       await this.cacheService.flushAll();
