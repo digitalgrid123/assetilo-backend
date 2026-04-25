@@ -26,6 +26,10 @@ export class CsrfMiddleware implements NestMiddleware {
       '/api/auth/google',
       '/api/auth/login',
       '/api/auth/register',
+      '/api/auth/email',
+      '/api/auth/verify',
+      '/api/auth/resend-code',
+      '/api/maintenance/',
     ];
 
     // Skip CSRF check in development for easier Postman testing
