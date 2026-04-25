@@ -554,16 +554,35 @@ export class ChatService {
   }
 
   async clearAllChatData(): Promise<{ message: string }> {
-    // Delete all messages first
-    await this.messageRepository.delete({});
-    // Delete all sessions
-    await this.sessionRepository.delete({});
-    // Delete all agent alerts
-    await this.alertRepository.delete({});
+    this.logger.log(
+      'Clearing all chat sessions, messages, and agent alerts...',
+    );
 
-    return {
-      message: 'All chat sessions, history, and agent alerts have been deleted',
-    };
+    try {
+      // Delete all messages first (foreign key constraints)
+      await this.messageRepository.clear();
+      // Delete all sessions
+      await this.sessionRepository.clear();
+      // Delete all agent alerts
+      await this.alertRepository.clear();
+
+      // Clear all related caches
+      await this.cacheService.flushAll();
+
+      this.logger.log('Chat and agent data cleared successfully');
+
+      return {
+        message:
+          'All chat sessions, history, and agent alerts have been deleted, and cache flushed',
+      };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to clear chat data: ${errorMessage}`);
+      throw new Error(`Failed to clear chat data: ${errorMessage}`, {
+        cause: error,
+      });
+    }
   }
 
   private async processQuestion(
