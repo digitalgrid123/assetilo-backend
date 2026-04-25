@@ -591,10 +591,16 @@ export class AuthService {
       .set({ tokenVersion: () => 'tokenVersion + 1' })
       .execute();
 
-    // Clear user cache for all users (or just let it expire)
-    // Since we don't have a way to clear all user:* keys easily without scanning,
-    // we'll rely on the database check in JwtStrategy.
-    // If Redis is used, we could use flushdb, but that's too aggressive.
+    // Clear user cache for all users to force tokenVersion re-validation in JwtStrategy
+    try {
+      await this.cacheService.delPattern('user:*');
+      this.logger.log('All user caches invalidated for global logout');
+    } catch (err) {
+      this.logger.error(
+        'Failed to clear user caches during global logout:',
+        err,
+      );
+    }
 
     return { message: 'All users have been logged out' };
   }
