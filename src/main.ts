@@ -37,11 +37,49 @@ async function bootstrap(): Promise<void> {
     process.exit(1);
   }
 
+  // Enable CORS in production for Google Auth and other cross-origin flows
   const isProduction = process.env.NODE_ENV === 'production';
+  const allowedOrigins = new Set<string>([
+    'https://assetilo.com',
+    'https://www.assetilo.com',
+    'https://app.assetilo.com',
+    ...(!isProduction ? ['http://localhost:3000'] : []),
+  ]);
+
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+      } else {
+        logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
+        callback(null, false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Accept',
+      'X-Requested-With',
+      'X-CSRF-Token',
+      'X-Organization-Slug',
+      'Origin',
+      'Access-Control-Request-Method',
+      'Access-Control-Request-Headers',
+    ],
+    exposedHeaders: ['Set-Cookie', 'Authorization'],
+    maxAge: CACHE_TTL.LONG,
+  });
 
   app.use(
     helmet({
-      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      crossOriginOpenerPolicy: { policy: 'unsafe-none' },
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -56,6 +94,10 @@ async function bootstrap(): Promise<void> {
             'https://accounts.google.com',
             'https://www.googletagmanager.com',
             'https://www.google-analytics.com',
+            'https://*.google-analytics.com',
+            'https://*.googletagmanager.com',
+            'https://www.google.com',
+            'https://www.gstatic.com',
           ],
           imgSrc: [
             "'self'",
@@ -63,6 +105,9 @@ async function bootstrap(): Promise<void> {
             'https://*.googleusercontent.com',
             'https://*.google-analytics.com',
             'https://*.googletagmanager.com',
+            'https://www.google-analytics.com',
+            'https://www.google.com',
+            'https://www.gstatic.com',
           ],
           connectSrc: [
             "'self'",
@@ -72,10 +117,17 @@ async function bootstrap(): Promise<void> {
             'https://*.google-analytics.com',
             'https://*.analytics.google.com',
             'https://*.googletagmanager.com',
+            'https://region1.google-analytics.com',
+            'https://www.google-analytics.com',
+            'https://www.google.com',
             ...(!isProduction ? ['http://localhost:3000'] : []),
           ],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-          frameSrc: ["'self'", 'https://accounts.google.com'],
+          frameSrc: [
+            "'self'",
+            'https://accounts.google.com',
+            'https://www.google.com',
+          ],
           mediaSrc: ["'self'"],
           objectSrc: ["'none'"],
         },
@@ -101,45 +153,6 @@ async function bootstrap(): Promise<void> {
       level: 6,
     }),
   );
-
-  const allowedOrigins = new Set<string>([
-    'https://assetilo.com',
-    'https://www.assetilo.com',
-    'https://app.assetilo.com',
-    ...(!isProduction ? ['http://localhost:3000'] : []),
-  ]);
-
-  // CORS is handled by Nginx in production to avoid double headers
-  if (process.env.NODE_ENV !== 'production') {
-    app.enableCors({
-      origin: (
-        origin: string | undefined,
-        callback: (error: Error | null, allow?: boolean) => void,
-      ) => {
-        if (!origin || allowedOrigins.has(origin)) {
-          callback(null, true);
-        } else {
-          logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
-          callback(null, false);
-        }
-      },
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: [
-        'Content-Type',
-        'Authorization',
-        'Accept',
-        'X-Requested-With',
-        'X-CSRF-Token',
-        'X-Organization-Slug',
-        'Origin',
-        'Access-Control-Request-Method',
-        'Access-Control-Request-Headers',
-      ],
-      exposedHeaders: ['Set-Cookie', 'Authorization'],
-      maxAge: CACHE_TTL.LONG,
-    });
-  }
 
   app.use(cookieParser());
   app.use(json({ limit: '10mb', strict: true }));
