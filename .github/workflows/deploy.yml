@@ -169,6 +169,7 @@ jobs:
                   - NODE_ENV=production
                   - PORT=3000
                   - ENABLE_SEED_ENDPOINTS=${{ secrets.ENABLE_SEED_ENDPOINTS || 'false' }}
+                  - MAINTENANCE_KEY=${{ secrets.MAINTENANCE_KEY }}
                 ports:
                   - "3001:3000"
                 depends_on:
