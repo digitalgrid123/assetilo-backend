@@ -16,6 +16,7 @@ import { CACHE_TTL } from '../../shared/constants/app.constant';
 export interface JwtPayload {
   id: number;
   email: string;
+  tokenVersion: number;
   organizationSlug?: string | null;
   iat?: number;
   exp?: number;
@@ -78,6 +79,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user.isVerified) {
       throw new UnauthorizedException('User email not verified');
+    }
+
+    if (user.tokenVersion !== payload.tokenVersion) {
+      throw new UnauthorizedException('Session expired');
     }
 
     const headerSlug = request.headers['x-organization-slug'] as

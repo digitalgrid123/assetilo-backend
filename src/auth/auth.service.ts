@@ -27,6 +27,7 @@ import { CACHE_TTL } from '../shared/constants/app.constant';
 interface JwtPayload {
   id: number;
   email: string;
+  tokenVersion: number;
   iat?: number;
   exp?: number;
 }
@@ -133,16 +134,21 @@ export class AuthService {
     refreshToken: string;
   } {
     const accessToken = this.jwtService.sign(
-      { id: user.id, email: user.email } satisfies Omit<
-        JwtPayload,
-        'iat' | 'exp'
-      >,
+      {
+        id: user.id,
+        email: user.email,
+        tokenVersion: user.tokenVersion,
+      } satisfies Omit<JwtPayload, 'iat' | 'exp'>,
       { expiresIn: '15m' },
     );
 
     const refreshToken = this.jwtService.sign(
-      { id: user.id, type: 'refresh' } satisfies Omit<
-        RefreshTokenPayload,
+      {
+        id: user.id,
+        type: 'refresh',
+        tokenVersion: user.tokenVersion,
+      } satisfies Omit<
+        RefreshTokenPayload & { tokenVersion: number },
         'iat' | 'exp'
       >,
       { expiresIn: '7d' },
@@ -578,11 +584,28 @@ export class AuthService {
     };
   }
 
+  async logoutAllUsers(): Promise<{ message: string }> {
+    await this.userRepository
+      .createQueryBuilder()
+      .update(User)
+      .set({ tokenVersion: () => 'tokenVersion + 1' })
+      .execute();
+
+    // Clear user cache for all users (or just let it expire)
+    // Since we don't have a way to clear all user:* keys easily without scanning,
+    // we'll rely on the database check in JwtStrategy.
+    // If Redis is used, we could use flushdb, but that's too aggressive.
+
+    return { message: 'All users have been logged out' };
+  }
+
   async refreshToken(refreshToken: string, res: Response) {
-    let payload: RefreshTokenPayload;
+    let payload: RefreshTokenPayload & { tokenVersion: number };
 
     try {
-      payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken);
+      payload = this.jwtService.verify<
+        RefreshTokenPayload & { tokenVersion: number }
+      >(refreshToken);
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -597,6 +620,10 @@ export class AuthService {
 
     if (!user) {
       throw new UnauthorizedException('User not found');
+    }
+
+    if (user.tokenVersion !== payload.tokenVersion) {
+      throw new UnauthorizedException('Session expired');
     }
 
     const { accessToken, refreshToken: newRefreshToken } =

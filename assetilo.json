@@ -3712,6 +3712,49 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "28. Maintenance",
+      "item": [
+        {
+          "name": "28.1 Logout All Users",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-maintenance-key",
+                "value": "{{maintenanceKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/logout-all",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "logout-all"]
+            },
+            "description": "Invalidates all active sessions by incrementing the tokenVersion for all users."
+          },
+          "response": []
+        },
+        {
+          "name": "28.2 Clear Chat & Agent Data",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-maintenance-key",
+                "value": "{{maintenanceKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/clear-chat-data",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "clear-chat-data"]
+            },
+            "description": "Deletes all chat messages, sessions, and agent alerts from the database."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
@@ -3836,6 +3879,10 @@
     {
       "key": "alertId",
       "value": "1"
+    },
+    {
+      "key": "maintenanceKey",
+      "value": "your_very_secure_random_string_here"
     }
   ]
 }
