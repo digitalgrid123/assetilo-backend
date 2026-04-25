@@ -24,6 +24,7 @@ import { SeedModule } from './seed/seed.module';
 import { BackupModule } from './backup/backup.module';
 import { ChatModule } from './chat/chat.module';
 import { HealthModule } from './health/health.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import configuration from './config/configuration';
 import { validationSchema } from './config/validation';
 import { LoggerMiddleware } from './shared/middleware/logger.middleware';
@@ -126,6 +127,7 @@ import 'winston-daily-rotate-file';
     BackupModule,
     ChatModule,
     HealthModule,
+    MaintenanceModule,
   ],
   controllers: [AppController],
   providers: [

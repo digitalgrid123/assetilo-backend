@@ -553,6 +553,19 @@ export class ChatService {
     return result;
   }
 
+  async clearAllChatData(): Promise<{ message: string }> {
+    // Delete all messages first
+    await this.messageRepository.delete({});
+    // Delete all sessions
+    await this.sessionRepository.delete({});
+    // Delete all agent alerts
+    await this.alertRepository.delete({});
+
+    return {
+      message: 'All chat sessions, history, and agent alerts have been deleted',
+    };
+  }
+
   private async processQuestion(
     userId: number,
     siteId: number | null,

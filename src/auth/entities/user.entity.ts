@@ -54,6 +54,9 @@ export class User {
   @OneToMany(() => SiteMember, (member) => member.user)
   siteMembers?: SiteMember[];
 
+  @Column({ default: 0 })
+  tokenVersion: number;
+
   @CreateDateColumn()
   createdAt: Date;
 
