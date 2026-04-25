@@ -47,17 +47,7 @@ async function bootstrap(): Promise<void> {
   ]);
 
   app.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (error: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!origin || allowedOrigins.has(origin)) {
-        callback(null, true);
-      } else {
-        logger.warn(`❌ CORS violation attempt from origin: ${origin}`);
-        callback(null, false);
-      }
-    },
+    origin: Array.from(allowedOrigins),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
@@ -70,8 +60,6 @@ async function bootstrap(): Promise<void> {
       'X-Organization-Slug',
       'x-organization-slug',
       'Origin',
-      'Access-Control-Request-Method',
-      'Access-Control-Request-Headers',
     ],
     exposedHeaders: ['Set-Cookie', 'Authorization'],
     maxAge: CACHE_TTL.LONG,
