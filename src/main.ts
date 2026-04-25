@@ -41,22 +41,43 @@ async function bootstrap(): Promise<void> {
 
   app.use(
     helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          scriptSrc: ["'self'"],
-          imgSrc: ["'self'", 'data:', 'https:'],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://fonts.googleapis.com',
+          ],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://accounts.google.com',
+            'https://www.googletagmanager.com',
+            'https://www.google-analytics.com',
+          ],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'https://*.googleusercontent.com',
+            'https://*.google-analytics.com',
+            'https://*.googletagmanager.com',
+          ],
           connectSrc: [
             "'self'",
             'https://api.assetilo.com',
             'https://assetilo.com',
+            'https://accounts.google.com',
+            'https://*.google-analytics.com',
+            'https://*.analytics.google.com',
+            'https://*.googletagmanager.com',
             ...(!isProduction ? ['http://localhost:3000'] : []),
           ],
-          fontSrc: ["'self'", 'https:', 'data:'],
-          objectSrc: ["'none'"],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          frameSrc: ["'self'", 'https://accounts.google.com'],
           mediaSrc: ["'self'"],
-          frameSrc: ["'none'"],
+          objectSrc: ["'none'"],
         },
       },
       hsts: {
