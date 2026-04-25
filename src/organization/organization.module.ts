@@ -16,10 +16,17 @@ import { OrganizationService } from './services/organization.service';
 import { OrganizationController } from './controllers/organization.controller';
 import { GlobalAttributesModule } from '../global-attributes/global-attributes.module';
 import { SharedModule } from '../shared/shared.module';
+import { AgentConfiguration } from '../insight/entities/agent-configuration.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Organization, Site, SiteMember, User]),
+    TypeOrmModule.forFeature([
+      Organization,
+      Site,
+      SiteMember,
+      User,
+      AgentConfiguration,
+    ]),
     EmailModule,
     GlobalAttributesModule,
     SharedModule,

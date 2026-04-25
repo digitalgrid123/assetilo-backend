@@ -19,6 +19,8 @@ import { UpdateOrganizationDto } from '../dto/update-organization.dto';
 import { Site } from '../entities/site.entity';
 import { EmailService } from '../../email/email.service';
 import { randomBytes } from 'crypto';
+import { AgentConfiguration } from '../../insight/entities/agent-configuration.entity';
+import { AgentType } from '../../insight/entities/agent-alert.entity';
 
 export interface MemberMap {
   id: number;
@@ -60,6 +62,8 @@ export class OrganizationService {
     private siteMemberRepository: Repository<SiteMember>,
     @InjectRepository(Site) // Add this
     private siteRepository: Repository<Site>,
+    @InjectRepository(AgentConfiguration)
+    private agentConfigRepository: Repository<AgentConfiguration>,
     private emailService: EmailService, // Add this
   ) {}
   private validateMemberStatus(status?: string): void {
@@ -257,6 +261,18 @@ export class OrganizationService {
 
     try {
       await this.organizationRepository.save(organization);
+
+      // Initialize default agents for the organization
+      const agentTypes = Object.values(AgentType);
+      const agentConfigs = agentTypes.map((agentType) => {
+        return this.agentConfigRepository.create({
+          organizationId: organization.id,
+          agentType: agentType,
+          isEnabled: agentType === AgentType.FINANCE, // Only Finance is enabled by default
+        });
+      });
+
+      await this.agentConfigRepository.save(agentConfigs);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 

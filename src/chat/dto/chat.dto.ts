@@ -13,12 +13,22 @@ export class CreateChatSessionDto {
   @IsInt()
   @IsOptional()
   @Type(() => Number)
+  organizationId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
   siteId?: number;
 
   @IsString()
   @IsOptional()
   @MaxLength(255)
   title?: string;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  alertId?: number;
 }
 
 export class SendMessageDto {
@@ -30,7 +40,17 @@ export class SendMessageDto {
   @IsInt()
   @IsOptional()
   @Type(() => Number)
+  organizationId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
   siteId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  alertId?: number;
 }
 
 export class UpdateSessionDto {
@@ -38,9 +58,36 @@ export class UpdateSessionDto {
   @IsOptional()
   @MaxLength(255)
   title?: string;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  organizationId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  siteId?: number;
+}
+
+export class DeleteSessionDto {
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  organizationId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  siteId?: number;
 }
 
 export class GetSessionsDto {
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  organizationId?: number;
+
   @IsInt()
   @IsOptional()
   @Type(() => Number)
@@ -82,4 +129,9 @@ export class GetMessagesDto {
   @IsOptional()
   @Type(() => Number)
   siteId?: number;
+
+  @IsInt()
+  @IsOptional()
+  @Type(() => Number)
+  organizationId?: number;
 }

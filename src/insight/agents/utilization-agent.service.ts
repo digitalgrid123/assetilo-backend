@@ -606,8 +606,9 @@ export class UtilizationAgentService {
         metadata: {
           metricValue: data.utilizationRate ?? data.count ?? 0,
           threshold: DEFAULT_THRESHOLDS.utilization.minUtilizationRate,
-          trend: 'underutilized',
+          trend: 'declining',
           estimatedImpact: this.estimateImpact(data),
+          tasks: this.generateUtilizationTasks(data),
         },
       };
 
@@ -716,10 +717,70 @@ export class UtilizationAgentService {
       actionRequired: actionMessages[severity],
       metadata: {
         metricValue: data.utilizationRate ?? data.count ?? 0,
-        trend: 'underutilized',
+        trend: 'declining',
         estimatedImpact: this.estimateImpact(data),
+        tasks: this.generateUtilizationTasks(data),
       },
     };
+  }
+
+  private generateUtilizationTasks(data: UtilizationAnalysisData): Array<{
+    id: string;
+    title: string;
+    info: string;
+    assignee?: string;
+    status: 'pending' | 'approved' | 'ignored';
+    actionLabel?: string;
+  }> {
+    const tasks: Array<{
+      id: string;
+      title: string;
+      info: string;
+      assignee?: string;
+      status: 'pending' | 'approved' | 'ignored';
+      actionLabel?: string;
+    }> = [];
+
+    if (
+      data.type === 'low_utilization' ||
+      data.type === 'org_low_utilization'
+    ) {
+      tasks.push({
+        id: `util-task-${Date.now()}-1`,
+        title: 'Review asset allocation',
+        info: `${Math.round((data.utilizationRate ?? 0) * 100)}% utilization rate`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (data.type === 'inactive_assets') {
+      tasks.push({
+        id: `util-task-${Date.now()}-2`,
+        title: 'Decommission or reassign assets',
+        info: `${data.count ?? 0} inactive assets identified`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (data.type === 'asset_underutilized') {
+      tasks.push({
+        id: `util-task-${Date.now()}-3`,
+        title: `Assign ${data.assetName || 'asset'} to user`,
+        info: `High-value asset at ${data.location || 'unknown location'}`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    if (tasks.length === 0) {
+      tasks.push({
+        id: `util-task-${Date.now()}-general`,
+        title: 'General utilization review',
+        info: 'Awaiting review',
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    return tasks;
   }
 
   private async createAlert(

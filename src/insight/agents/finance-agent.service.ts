@@ -542,6 +542,7 @@ export class FinanceAgentService {
           threshold: DEFAULT_THRESHOLDS.finance.maxBudgetVariance,
           trend: data.trend ?? 'increasing',
           estimatedImpact: this.estimateImpact(data),
+          tasks: this.generateFinanceTasks(data),
         },
       };
 
@@ -642,8 +643,60 @@ export class FinanceAgentService {
         ),
         trend: 'increasing',
         estimatedImpact: this.estimateImpact(data),
+        tasks: this.generateFinanceTasks(data),
       },
     };
+  }
+
+  private generateFinanceTasks(data: FinanceAnalysisData): Array<{
+    id: string;
+    title: string;
+    info: string;
+    assignee?: string;
+    status: 'pending' | 'approved' | 'ignored';
+    actionLabel?: string;
+  }> {
+    const tasks: Array<{
+      id: string;
+      title: string;
+      info: string;
+      assignee?: string;
+      status: 'pending' | 'approved' | 'ignored';
+      actionLabel?: string;
+    }> = [];
+
+    if (
+      data.type === 'budget_variance' ||
+      data.type === 'org_budget_variance'
+    ) {
+      tasks.push({
+        id: `finance-task-${Date.now()}-1`,
+        title: 'Review maintenance contracts',
+        info: `${Math.round(Math.abs(Number(data.budgetVariance ?? data.variance ?? 0)) * 100)}% variance`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (data.type === 'cost_increase') {
+      tasks.push({
+        id: `finance-task-${Date.now()}-2`,
+        title: 'Audit unexpected costs',
+        info: `$${Number(data.unexpectedCosts ?? 0).toFixed(0)} identified`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    if (tasks.length === 0) {
+      tasks.push({
+        id: `finance-task-${Date.now()}-general`,
+        title: 'General finance review',
+        info: 'Awaiting review',
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    return tasks;
   }
 
   private async createAlert(

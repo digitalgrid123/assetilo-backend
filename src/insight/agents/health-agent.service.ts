@@ -597,8 +597,9 @@ export class HealthAgentService {
             data.type === 'critical_assets'
               ? DEFAULT_THRESHOLDS.health.maxCriticalAssets
               : DEFAULT_THRESHOLDS.health.maxDegradationRate,
-          trend: 'degrading',
-          estimatedImpact: 'Medium to High',
+          trend: 'declining',
+          estimatedImpact: this.estimateImpact(data),
+          tasks: this.generateHealthTasks(data),
         },
       };
 
@@ -703,10 +704,82 @@ export class HealthAgentService {
               ? data.rate
               : 0,
         trend: 'degrading',
-        estimatedImpact:
-          severity === AlertSeverity.CRITICAL ? 'High' : 'Medium',
+        estimatedImpact: this.estimateImpact(data),
+        tasks: this.generateHealthTasks(data),
       },
     };
+  }
+
+  private estimateImpact(data: HealthAnalysisData): string {
+    if (data.type === 'asset_critical') {
+      return 'Critical - Potential immediate failure';
+    }
+
+    const rate = typeof data.rate === 'number' ? data.rate : 0;
+    if (rate > 0.3) return 'High - Site-wide performance degradation';
+    if (rate > 0.1) return 'Medium - Minor health issues';
+    return 'Low - Monitored degradation';
+  }
+
+  private generateHealthTasks(
+    data: HealthAnalysisData,
+  ): Array<{
+    id: string;
+    title: string;
+    info: string;
+    assignee?: string;
+    status: 'pending' | 'approved' | 'ignored';
+    actionLabel?: string;
+  }> {
+    const tasks: Array<{
+      id: string;
+      title: string;
+      info: string;
+      assignee?: string;
+      status: 'pending' | 'approved' | 'ignored';
+      actionLabel?: string;
+    }> = [];
+
+    if (data.type === 'asset_critical') {
+      tasks.push({
+        id: `health-task-${Date.now()}-1`,
+        title: `Repair ${data.assetName || 'asset'}`,
+        info: `Health score: ${data.healthScore}%`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (
+      data.type === 'critical_assets' ||
+      data.type === 'org_critical_sites'
+    ) {
+      tasks.push({
+        id: `health-task-${Date.now()}-2`,
+        title: 'Schedule preventive maintenance',
+        info: `${data.count ?? 0} critical assets identified`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    } else if (data.type === 'degradation') {
+      tasks.push({
+        id: `health-task-${Date.now()}-3`,
+        title: 'Review degrading assets',
+        info: `${Math.round((data.rate ?? 0) * 100)}% degradation rate`,
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    if (tasks.length === 0) {
+      tasks.push({
+        id: `health-task-${Date.now()}-general`,
+        title: 'General health review',
+        info: 'Awaiting review',
+        status: 'pending',
+        actionLabel: 'Approve',
+      });
+    }
+
+    return tasks;
   }
 
   private async createAlert(

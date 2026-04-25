@@ -16,6 +16,14 @@ export interface AlertMetadata {
     siteName: string;
     value: number;
   }>;
+  tasks?: Array<{
+    id: string;
+    title: string;
+    info: string;
+    assignee?: string;
+    status: 'pending' | 'approved' | 'ignored';
+    actionLabel?: string;
+  }>;
 }
 
 export interface AgentAnalysisResult {

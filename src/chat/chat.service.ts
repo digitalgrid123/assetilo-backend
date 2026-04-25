@@ -57,6 +57,7 @@ import {
   GetMessagesDto,
 } from './dto/chat.dto';
 import { User } from '../auth/entities/user.entity';
+import { AgentAlert } from '../insight/entities/agent-alert.entity';
 
 import {
   MessageListResult,
@@ -109,20 +110,6 @@ interface OpenAIErrorShape extends Error {
   code?: string;
 }
 
-interface HealthStatusEntity {
-  name: string;
-  color?: string;
-}
-
-interface EntityWithName {
-  name: string;
-}
-
-interface UserEntity {
-  name?: string;
-  email?: string;
-}
-
 function isOpenAIError(err: unknown): err is OpenAIErrorShape {
   return err instanceof Error;
 }
@@ -167,6 +154,8 @@ export class ChatService {
     private organizationRepository: Repository<Organization>,
     @InjectRepository(Department)
     private departmentRepository: Repository<Department>,
+    @InjectRepository(AgentAlert)
+    private alertRepository: Repository<AgentAlert>,
     private cacheService: CacheService,
     private configService: ConfigService,
     private openaiService: OpenAIService,
@@ -216,7 +205,10 @@ export class ChatService {
     );
   }
 
-  private getStaticGreetingResponse(): string {
+  private getStaticGreetingResponse(alertContext?: string): string {
+    if (alertContext) {
+      return `I have context about this alert. ${alertContext}\n\nHow can I help you with this alert?`;
+    }
     const idx = Math.floor(Math.random() * STATIC_GREETING_RESPONSES.length);
     return STATIC_GREETING_RESPONSES[idx];
   }
@@ -239,7 +231,9 @@ export class ChatService {
 
     let title = createDto.title;
     if (!title) {
-      if (createDto.siteId) {
+      if (createDto.alertId) {
+        title = `Alert #${createDto.alertId} Discussion`;
+      } else if (createDto.siteId) {
         const site = await this.siteRepository.findOne({
           where: { id: createDto.siteId },
           select: ['name'],
@@ -253,7 +247,9 @@ export class ChatService {
     const now = new Date();
     const session = this.sessionRepository.create({
       userId,
+      organizationId: createDto.organizationId ?? null,
       siteId: createDto.siteId ?? null,
+      alertId: createDto.alertId ?? null,
       title,
       createdAt: now,
       updatedAt: now,
@@ -261,14 +257,14 @@ export class ChatService {
 
     const saved = await this.sessionRepository.save(session);
 
-    if (saved.siteId) {
-      const sessionWithSite = await this.sessionRepository.findOne({
+    if (saved.siteId || saved.alertId) {
+      const sessionWithRelations = await this.sessionRepository.findOne({
         where: { id: saved.id },
         relations: ['site'],
       });
-      if (sessionWithSite) {
+      if (sessionWithRelations) {
         await this.invalidateSessionListCache(userId);
-        return sessionWithSite;
+        return sessionWithRelations;
       }
     }
 
@@ -291,6 +287,7 @@ export class ChatService {
     );
     const cacheKey = CHAT_CACHE_KEYS.SESSION_LIST(
       userId,
+      dto.organizationId ?? 0,
       dto.siteId ?? 0,
       page,
       limit,
@@ -306,6 +303,16 @@ export class ChatService {
       .leftJoinAndSelect('session.site', 'site')
       .where('session.userId = :userId', { userId })
       .andWhere('session.isActive = :isActive', { isActive: true });
+
+    if (dto.organizationId) {
+      query = query.andWhere('session.organizationId = :organizationId', {
+        organizationId: dto.organizationId,
+      });
+    } else {
+      // Strict isolation: only return global sessions (organizationId IS NULL)
+      // when specifically requested without an organization context
+      query = query.andWhere('session.organizationId IS NULL');
+    }
 
     if (dto.siteId) {
       query = query.andWhere('session.siteId = :siteId', {
@@ -367,8 +374,15 @@ export class ChatService {
     userId: number,
     sessionId: number,
     updateDto: UpdateSessionDto,
+    organizationId?: number,
+    siteId?: number,
   ): Promise<ChatSession> {
-    const session = await this.getSessionWithAccess(userId, sessionId);
+    const session = await this.getSessionWithAccess(
+      userId,
+      sessionId,
+      organizationId,
+      siteId,
+    );
     if (updateDto.title) {
       session.title = updateDto.title.substring(0, 255);
     }
@@ -377,8 +391,18 @@ export class ChatService {
     return updated;
   }
 
-  async deleteSession(userId: number, sessionId: number): Promise<void> {
-    const session = await this.getSessionWithAccess(userId, sessionId);
+  async deleteSession(
+    userId: number,
+    sessionId: number,
+    organizationId?: number,
+    siteId?: number,
+  ): Promise<void> {
+    const session = await this.getSessionWithAccess(
+      userId,
+      sessionId,
+      organizationId,
+      siteId,
+    );
     session.isActive = false;
     await this.sessionRepository.save(session);
     await this.invalidateSessionCaches(userId, session.siteId, sessionId);
@@ -389,8 +413,19 @@ export class ChatService {
     sessionId: number,
     sendDto: SendMessageDto,
   ): Promise<SendMessageResult> {
-    const session = await this.getSessionWithAccess(userId, sessionId);
+    const session = await this.getSessionWithAccess(
+      userId,
+      sessionId,
+      sendDto.organizationId,
+      sendDto.siteId,
+    );
     await this.checkRateLimit(userId);
+
+    // Store alertId in session if provided and not already set
+    if (sendDto.alertId && !session.alertId) {
+      session.alertId = sendDto.alertId;
+      await this.sessionRepository.save(session);
+    }
 
     if (InputSanitizer.isSuspicious(sendDto.content)) {
       this.logger.warn(
@@ -416,9 +451,11 @@ export class ChatService {
       const response = await this.processQuestion(
         userId,
         session.siteId,
+        session.organizationId,
         sanitizedContent,
         history,
         sessionId,
+        session.alertId,
       );
 
       const assistantMessage = await this.saveMessage(
@@ -468,14 +505,25 @@ export class ChatService {
     sessionId: number,
     dto: GetMessagesDto,
   ): Promise<MessageListResult> {
-    await this.getSessionWithAccess(userId, sessionId);
+    await this.getSessionWithAccess(
+      userId,
+      sessionId,
+      dto.organizationId,
+      dto.siteId,
+    );
 
     const page = dto.page ?? PAGINATION.DEFAULT_PAGE;
     const limit = Math.min(
       dto.limit ?? PAGINATION.DEFAULT_LIMIT,
       PAGINATION.MAX_LIMIT,
     );
-    const cacheKey = CHAT_CACHE_KEYS.MESSAGE_LIST(sessionId, page, limit);
+    const cacheKey = CHAT_CACHE_KEYS.MESSAGE_LIST(
+      sessionId,
+      dto.organizationId ?? 0,
+      dto.siteId ?? 0,
+      page,
+      limit,
+    );
 
     const cached = await this.cacheService.get<MessageListResult>(cacheKey);
     if (cached?.messages) return cached;
@@ -508,9 +556,11 @@ export class ChatService {
   private async processQuestion(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
     sessionId: number,
+    alertId?: number | null,
   ): Promise<{
     content: string;
     mode: ResponseMode;
@@ -529,14 +579,60 @@ export class ChatService {
       `Enhanced Classification: Type=${questionType}, Primitive=${primitive}, Persona=${userPersona || 'none'}, Confidence=${questionIntent.confidence.toFixed(2)}`,
     );
 
+    // Build alert context if we have an alertId
+    let alertContext = '';
+    if (alertId) {
+      try {
+        const alert = await this.alertRepository.findOne({
+          where: { id: alertId },
+          relations: ['site'],
+        });
+        if (alert) {
+          let tasksInfo = '';
+          if (alert.metadata?.tasks && alert.metadata.tasks.length > 0) {
+            tasksInfo = `\nTasks:\n${alert.metadata.tasks
+              .map(
+                (t: {
+                  title: string;
+                  info: string;
+                  assignee?: string;
+                  status: string;
+                }) =>
+                  `- ${t.title}: ${t.info}${t.assignee ? ` (Assigned to: ${t.assignee})` : ''} [${t.status}]`,
+              )
+              .join('\n')}`;
+          }
+
+          alertContext = `[ALERT CONTEXT - ID #${alert.id}]
+Agent Type: ${alert.agentType}
+Site: ${alert.site?.name || 'N/A'}
+Status: ${alert.status}
+Created: ${new Date(alert.createdAt).toLocaleString()}
+Message: ${alert.message}
+AI Analysis: ${alert.aiAnalysis || 'N/A'}
+Action Required: ${alert.actionRequired || 'N/A'}${tasksInfo}
+[/ALERT CONTEXT]`;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to fetch alert ${alertId} for context: ${err}`,
+        );
+      }
+    }
+
     if (questionType === QuestionType.GREETING) {
       this.logger.debug(`[CACHE] Greeting — static response, no OpenAI call`);
       return {
-        content: this.getStaticGreetingResponse(),
+        content: this.getStaticGreetingResponse(alertContext),
         mode: ResponseMode.GENERAL,
         questionType: QuestionType.GREETING,
         tokensUsed: 0,
       };
+    }
+
+    // Prepend alert context to question for OpenAI calls
+    if (alertContext) {
+      question = `${alertContext}\n\nUser question: ${question}`;
     }
 
     if (questionType === QuestionType.WRITE_INTENT) {
@@ -567,7 +663,10 @@ export class ChatService {
 
     const contextCacheKey = siteId
       ? `chat:ctx:site:${siteId}`
-      : `chat:ctx:user:${userId}:org`;
+      : organizationId
+        ? `chat:ctx:org:${organizationId}`
+        : `chat:ctx:user:${userId}:org`;
+
     const cachedContextName =
       await this.cacheService.get<string>(contextCacheKey);
 
@@ -585,12 +684,19 @@ export class ChatService {
         contextName,
         CHAT_DEFAULTS.SESSION_CONTEXT_TTL,
       );
-    } else {
-      const user = await this.userRepository.findOne({
-        where: { id: userId },
-        relations: ['organizations'],
+    } else if (organizationId) {
+      const org = await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: ['name'],
       });
-      contextName = user?.organizations?.[0]?.name ?? 'your organization';
+      contextName = org?.name ?? 'your organization';
+      await this.cacheService.set(
+        contextCacheKey,
+        contextName,
+        CHAT_DEFAULTS.SESSION_CONTEXT_TTL,
+      );
+    } else {
+      contextName = 'Global Context';
       await this.cacheService.set(
         contextCacheKey,
         contextName,
@@ -604,6 +710,7 @@ export class ChatService {
       userPersona,
       userId,
       siteId,
+      organizationId,
       contextName,
       question,
       history,
@@ -626,6 +733,7 @@ export class ChatService {
     userPersona: string | undefined,
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -660,7 +768,10 @@ export class ChatService {
 
     // SITE QUERY
     if (questionType === QuestionType.SITE_QUERY) {
-      if (siteId) {
+      const isCountQuery =
+        /\b(how many|count of|total number of|number of)\b/i.test(question);
+
+      if (siteId && !isCountQuery) {
         return {
           content: `Yes — you're currently chatting in **${contextName}**. If you want, I can also list your other accessible sites (switch to Global Chat).`,
           mode: ResponseMode.GENERAL,
@@ -670,10 +781,40 @@ export class ChatService {
       }
 
       const memberships = await this.siteMemberRepository.find({
-        where: { userId, status: InvitationStatus.ACTIVE },
+        where: {
+          userId,
+          status: InvitationStatus.ACTIVE,
+          ...(organizationId ? { site: { organizationId } } : {}),
+        },
         select: ['siteId'],
       });
       const siteIds = memberships.map((m) => m.siteId);
+
+      if (isCountQuery) {
+        const totalSites = siteIds.length;
+        const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
+          primitive,
+          QuestionType.SITE_QUERY,
+          {
+            siteName: contextName,
+            appName: this.appName,
+            isGlobal: siteId === null,
+            primitive,
+            userPersona,
+            aggregateContext: `User is asking for the count of sites. 
+            Total sites user can access: ${totalSites}.
+            Current context: ${siteId ? `Site ${contextName}` : 'Global'}.`,
+          },
+        );
+        const response = await this.callOpenAI(systemPrompt, question, history);
+        return {
+          content: response.content,
+          mode: ResponseMode.GENERAL,
+          questionType,
+          tokensUsed: response.tokensUsed,
+        };
+      }
+
       if (siteIds.length === 0) {
         const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
           primitive,
@@ -733,7 +874,11 @@ export class ChatService {
         resolvedSiteName = contextName;
       } else {
         const memberships = await this.siteMemberRepository.find({
-          where: { userId, status: InvitationStatus.ACTIVE },
+          where: {
+            userId,
+            status: InvitationStatus.ACTIVE,
+            site: { organizationId: organizationId ?? -1 },
+          },
           select: ['siteId'],
         });
         const siteIds = memberships.map((m) => m.siteId);
@@ -862,6 +1007,7 @@ export class ChatService {
       return this.processAssetQuery(
         userId,
         resolvedSiteId,
+        organizationId,
         resolvedSiteName ?? contextName,
         targetAsset.name,
         question,
@@ -876,6 +1022,7 @@ export class ChatService {
       return this.processPeopleAggregateQuery(
         userId,
         siteId,
+        organizationId,
         contextName,
         question,
         history,
@@ -896,7 +1043,11 @@ export class ChatService {
       });
 
       const memberships = await this.siteMemberRepository.find({
-        where: { userId, status: InvitationStatus.ACTIVE },
+        where: {
+          userId,
+          status: InvitationStatus.ACTIVE,
+          site: { organizationId: organizationId ?? -1 },
+        },
         select: ['siteId'],
       });
       const siteIds = memberships.map((m) => m.siteId);
@@ -908,8 +1059,10 @@ export class ChatService {
         });
       }
 
-      const { total: globalTotal } =
-        await this.getAggregateAssetsGlobal(userId);
+      const { total: globalTotal } = await this.getAggregateAssetsGlobal(
+        userId,
+        organizationId,
+      );
 
       const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
         primitive,
@@ -940,6 +1093,7 @@ export class ChatService {
       return this.processPersonQuery(
         userId,
         siteId,
+        organizationId,
         contextName,
         question,
         history,
@@ -954,13 +1108,13 @@ export class ChatService {
       question.toLowerCase().includes('department')
     ) {
       const depts = await this.departmentRepository.find({
-        where: siteId ? { siteId } : { organization: { createdBy: userId } },
+        where: siteId ? { siteId } : { organizationId: organizationId ?? -1 },
         select: ['id', 'name'],
       });
 
       const { stats } = siteId
         ? await this.getAggregateAssets(siteId)
-        : await this.getAggregateAssetsGlobal(userId);
+        : await this.getAggregateAssetsGlobal(userId, organizationId);
 
       if (depts.length > 0) {
         const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
@@ -990,6 +1144,7 @@ export class ChatService {
       return this.processDepartmentAggregateQuery(
         userId,
         siteId,
+        organizationId,
         contextName,
         question,
         history,
@@ -1003,6 +1158,7 @@ export class ChatService {
       return this.processDepartmentQuery(
         userId,
         siteId,
+        organizationId,
         contextName,
         question,
         history,
@@ -1018,7 +1174,7 @@ export class ChatService {
     ) {
       const { assets, total, stats } = siteId
         ? await this.getAggregateAssets(siteId)
-        : await this.getAggregateAssetsGlobal(userId);
+        : await this.getAggregateAssetsGlobal(userId, organizationId);
 
       if (assets.length === 0) {
         const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
@@ -1073,21 +1229,25 @@ export class ChatService {
     if (questionType === QuestionType.UNKNOWN) {
       const { assets, total, stats } = siteId
         ? await this.getAggregateAssets(siteId)
-        : await this.getAggregateAssetsGlobal(userId);
+        : await this.getAggregateAssetsGlobal(userId, organizationId);
 
       const [deptCount, memberCount, siteCount] = await Promise.all([
         this.departmentRepository.count({
-          where: siteId ? { siteId } : { organization: { createdBy: userId } },
+          where: siteId ? { siteId } : { organizationId: organizationId ?? -1 },
         }),
         this.siteMemberRepository.count({
           where: siteId
             ? { siteId, status: InvitationStatus.ACTIVE }
-            : { userId, status: InvitationStatus.ACTIVE },
+            : {
+                userId,
+                status: InvitationStatus.ACTIVE,
+                site: { organizationId: organizationId ?? -1 },
+              },
         }),
         siteId
           ? Promise.resolve(1)
           : this.siteRepository.count({
-              where: { organization: { createdBy: userId } },
+              where: { organizationId: organizationId ?? -1 },
             }),
       ]);
 
@@ -1129,11 +1289,16 @@ export class ChatService {
       QuestionClassifier.extractAssetName(question);
 
     if (!assetName) {
-      const lastAssetName = await this.getSessionContext(userId, siteId ?? 0);
+      const lastAssetName = await this.getSessionContext(
+        userId,
+        organizationId ?? 0,
+        siteId ?? 0,
+      );
       if (lastAssetName) {
         return this.processAssetQuery(
           userId,
           siteId,
+          organizationId,
           contextName,
           lastAssetName,
           question,
@@ -1144,7 +1309,7 @@ export class ChatService {
       }
       const { assets, total, stats } = siteId
         ? await this.getAggregateAssets(siteId)
-        : await this.getAggregateAssetsGlobal(userId);
+        : await this.getAggregateAssetsGlobal(userId, organizationId);
 
       const systemPrompt = EnhancedPromptBuilder.buildEnhancedSystemPrompt(
         primitive,
@@ -1177,6 +1342,7 @@ export class ChatService {
     return this.processAssetQuery(
       userId,
       siteId,
+      organizationId,
       contextName,
       assetName,
       question,
@@ -1189,6 +1355,7 @@ export class ChatService {
   private async processAssetQuery(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     assetName: string,
     question: string,
@@ -1217,7 +1384,7 @@ export class ChatService {
         asset = await this.findAsset(siteId, assetName);
         if (!asset) asset = await this.findAssetFuzzy(siteId, assetName);
       } else {
-        asset = await this.findAssetGlobal(userId, assetName);
+        asset = await this.findAssetGlobal(userId, assetName, organizationId);
       }
     } catch (error) {
       if (error instanceof AmbiguousAssetError) {
@@ -1266,7 +1433,12 @@ export class ChatService {
       this.logger.debug(
         `[CACHE HIT] Asset response for tag "${tagId}": "${question.slice(0, 60)}"`,
       );
-      await this.saveSessionContext(userId, siteId ?? 0, asset.name);
+      await this.saveSessionContext(
+        userId,
+        organizationId ?? 0,
+        siteId ?? 0,
+        asset.name,
+      );
       return {
         content: assetCached,
         mode: ResponseMode.DATABASE,
@@ -1313,7 +1485,12 @@ export class ChatService {
       ),
     ]);
 
-    await this.saveSessionContext(userId, siteId ?? 0, asset.name);
+    await this.saveSessionContext(
+      userId,
+      organizationId ?? 0,
+      siteId ?? 0,
+      asset.name,
+    );
 
     return {
       content: response.content,
@@ -1328,6 +1505,7 @@ export class ChatService {
   private async processPersonQuery(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -1379,7 +1557,11 @@ export class ChatService {
         .getOne();
     } else {
       const memberships = await this.siteMemberRepository.find({
-        where: { userId, status: InvitationStatus.ACTIVE },
+        where: {
+          userId,
+          status: InvitationStatus.ACTIVE,
+          site: { organizationId: organizationId ?? -1 },
+        },
         select: ['siteId'],
       });
       const siteIds = memberships.map((m) => m.siteId);
@@ -1453,7 +1635,7 @@ export class ChatService {
           name: member.user.name ?? 'Unknown',
           email: member.user.email,
           role: member.role,
-          department: (member.department as EntityWithName | null)?.name,
+          department: member.department?.name,
           assetAssignedCount: assignedCount,
           maintainedAssetCount: maintainedCount,
         },
@@ -1474,6 +1656,7 @@ export class ChatService {
   private async processPeopleAggregateQuery(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -1502,7 +1685,11 @@ export class ChatService {
       });
     } else {
       const memberships = await this.siteMemberRepository.find({
-        where: { userId, status: InvitationStatus.ACTIVE },
+        where: {
+          userId,
+          status: InvitationStatus.ACTIVE,
+          site: { organizationId: organizationId ?? -1 },
+        },
         select: ['siteId'],
       });
       const siteIds = memberships.map((m) => m.siteId);
@@ -1585,7 +1772,7 @@ export class ChatService {
       name: m.user?.name ?? 'Unknown',
       email: m.user?.email,
       role: m.role,
-      department: (m.department as EntityWithName | null)?.name,
+      department: m.department?.name,
       assetAssignedCount:
         m.userId != null ? (assignedMap.get(m.userId) ?? 0) : 0,
       maintainedAssetCount:
@@ -1617,6 +1804,7 @@ export class ChatService {
   private async processDepartmentQuery(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -1670,9 +1858,7 @@ export class ChatService {
         .getMany();
 
       if (assets.length > 0) {
-        const deptRel = assets[0].department as
-          | (EntityWithName & { systemCode?: string })
-          | null;
+        const deptRel = assets[0].department;
         const totalValue = assets.reduce(
           (sum, a) => sum + (parseFloat(String(a.currentValue ?? 0)) || 0),
           0,
@@ -1680,7 +1866,7 @@ export class ChatService {
 
         const healthCounts = new Map<string, number>();
         assets.forEach((a) => {
-          const hsRel = a.healthStatus as EntityWithName | null;
+          const hsRel = a.healthStatus;
           if (hsRel?.name)
             healthCounts.set(
               hsRel.name,
@@ -1751,6 +1937,7 @@ export class ChatService {
   private async processDepartmentAggregateQuery(
     userId: number,
     siteId: number | null,
+    organizationId: number | null,
     contextName: string,
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -1778,8 +1965,10 @@ export class ChatService {
         take: this.chatAssetLimit * 5,
       });
     } else {
-      const { assets: globalAssets } =
-        await this.getAggregateAssetsGlobal(userId);
+      const { assets: globalAssets } = await this.getAggregateAssetsGlobal(
+        userId,
+        organizationId,
+      );
       assets = globalAssets;
     }
 
@@ -1820,9 +2009,7 @@ export class ChatService {
     >();
 
     assets.forEach((a) => {
-      const deptRel = a.department as
-        | (EntityWithName & { id?: number; systemCode?: string })
-        | null;
+      const deptRel = a.department;
       if (!deptRel) return;
       const key = deptRel.id?.toString() ?? deptRel.name;
       if (!deptMap.has(key)) {
@@ -1837,7 +2024,7 @@ export class ChatService {
       const entry = deptMap.get(key)!;
       entry.totalAssets += 1;
       entry.totalValue += parseFloat(String(a.currentValue ?? 0)) || 0;
-      const hsRel = a.healthStatus as EntityWithName | null;
+      const hsRel = a.healthStatus;
       if (hsRel?.name)
         entry.healthCounts.set(
           hsRel.name,
@@ -2009,13 +2196,13 @@ export class ChatService {
   }
 
   private toAssetPromptData(asset: Asset): AssetPromptData {
-    const hs = asset.healthStatus as HealthStatusEntity | null;
-    const assignedUser = asset.assignedTo as UserEntity | null;
-    const maintainedUser = asset.maintainedBy as UserEntity | null;
-    const catRel = asset.category as EntityWithName | null;
-    const deptRel = asset.department as EntityWithName | null;
-    const locRel = asset.location as EntityWithName | null;
-    const critRel = asset.criticality as EntityWithName | null;
+    const hs = asset.healthStatus;
+    const assignedUser = asset.assignedTo;
+    const maintainedUser = asset.maintainedBy;
+    const catRel = asset.category;
+    const deptRel = asset.department;
+    const locRel = asset.location;
+    const critRel = asset.criticality;
 
     return {
       name: asset.name,
@@ -2141,10 +2328,15 @@ export class ChatService {
   private async findAssetGlobal(
     userId: number,
     nameOrTag: string,
+    organizationId: number | null = null,
   ): Promise<Asset | null> {
     const sanitized = InputSanitizer.sanitizeAssetName(nameOrTag);
     const memberships = await this.siteMemberRepository.find({
-      where: { userId, status: InvitationStatus.ACTIVE },
+      where: {
+        userId,
+        status: InvitationStatus.ACTIVE,
+        site: { organizationId: organizationId ?? -1 },
+      },
       select: ['siteId'],
     });
     const siteIds = memberships.map((m) => m.siteId);
@@ -2236,9 +2428,15 @@ export class ChatService {
 
   private async getAggregateAssetsGlobal(
     userId: number,
+    organizationId: number | null = null,
   ): Promise<{ assets: Asset[]; total: number; stats: string }> {
     const memberships = await this.siteMemberRepository.find({
-      where: { userId, status: InvitationStatus.ACTIVE },
+      where: {
+        userId,
+        status: InvitationStatus.ACTIVE,
+        site: { organizationId: organizationId ?? -1 }, // Force non-matching ID if null to prevent leakage
+      },
+      relations: ['site'],
       select: ['siteId'],
     });
     const siteIds = memberships.map((m) => m.siteId);
@@ -2278,6 +2476,8 @@ export class ChatService {
   private async getSessionWithAccess(
     userId: number,
     sessionId: number,
+    organizationId?: number,
+    siteId?: number,
   ): Promise<ChatSession> {
     const session = await this.sessionRepository.findOne({
       where: { id: sessionId, isActive: true },
@@ -2285,6 +2485,32 @@ export class ChatService {
     if (!session) throw new NotFoundException('Chat session not found');
     if (session.userId !== userId)
       throw new ForbiddenException('Access denied');
+
+    // Enforce organization and site isolation
+    const reqOrgId = organizationId || null;
+    const sessionOrgId = session.organizationId || null;
+
+    if (reqOrgId !== null && reqOrgId !== sessionOrgId) {
+      this.logger.warn(
+        `Isolation breach attempt: user ${userId} requested session ${sessionId} (org ${sessionOrgId}) but is in org ${reqOrgId}`,
+      );
+      throw new ForbiddenException(
+        'This chat session belongs to a different organization.',
+      );
+    }
+
+    const reqSiteId = siteId || null;
+    const sessionSiteId = session.siteId || null;
+
+    if (reqSiteId !== null && reqSiteId !== sessionSiteId) {
+      this.logger.warn(
+        `Isolation breach attempt: user ${userId} requested session ${sessionId} (site ${sessionSiteId}) but is in site ${reqSiteId}`,
+      );
+      throw new ForbiddenException(
+        'This chat session belongs to a different site.',
+      );
+    }
+
     return session;
   }
 
@@ -2352,12 +2578,13 @@ export class ChatService {
 
   private async saveSessionContext(
     userId: number,
+    organizationId: number,
     siteId: number,
     assetName: string,
   ): Promise<void> {
     try {
       await this.cacheService.set(
-        CHAT_CACHE_KEYS.USER_CONTEXT(userId, siteId),
+        CHAT_CACHE_KEYS.USER_CONTEXT(userId, organizationId, siteId),
         assetName,
         this.sessionContextTtl,
       );
@@ -2370,11 +2597,12 @@ export class ChatService {
 
   private async getSessionContext(
     userId: number,
+    organizationId: number,
     siteId: number,
   ): Promise<string | null> {
     try {
       return await this.cacheService.get<string>(
-        CHAT_CACHE_KEYS.USER_CONTEXT(userId, siteId),
+        CHAT_CACHE_KEYS.USER_CONTEXT(userId, organizationId, siteId),
       );
     } catch (error) {
       this.logger.error(

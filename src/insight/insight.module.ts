@@ -18,11 +18,15 @@ import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { FinanceAgentService } from './agents/finance-agent.service';
 import { HealthAgentService } from './agents/health-agent.service';
 import { ComplianceAgentService } from './agents/compliance-agent.service';
+import { MaintenanceAgentService } from './agents/maintenance-agent.service';
 import { OpenAIService } from '../shared/services/openai.service';
 import { ConfigModule } from '@nestjs/config';
 import { SharedModule } from '../shared/shared.module';
 import { CostMonitorController } from './controllers/cost-monitor.controller';
 import { CostMonitorService } from './services/cost-monitor.service';
+import { AgentConfiguration } from './entities/agent-configuration.entity';
+import { AgentConfigurationService } from './services/agent-configuration.service';
+import { AlertReminderService } from './services/alert-reminder.service';
 
 @Module({
   imports: [
@@ -39,6 +43,7 @@ import { CostMonitorService } from './services/cost-monitor.service';
       HealthStatus,
       ComplianceStatus,
       AgentAlert,
+      AgentConfiguration,
     ]),
     CacheModule,
     SharedModule,
@@ -50,16 +55,22 @@ import { CostMonitorService } from './services/cost-monitor.service';
     FinanceAgentService,
     UtilizationAgentService,
     ComplianceAgentService,
+    MaintenanceAgentService,
     CostMonitorService,
     OpenAIService,
+    AgentConfigurationService,
+    AlertReminderService,
   ],
   exports: [
     InsightService,
     HealthAgentService,
     FinanceAgentService,
     UtilizationAgentService,
+    MaintenanceAgentService,
     ComplianceAgentService,
     CostMonitorService,
+    AgentConfigurationService,
+    AlertReminderService,
   ],
 })
 export class InsightModule {}

@@ -10,6 +10,8 @@ import { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../entities/user.entity';
+import { CacheService } from '../../cache/cache.service';
+import { CACHE_TTL } from '../../shared/constants/app.constant';
 
 export interface JwtPayload {
   id: number;
@@ -32,6 +34,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    private cacheService: CacheService,
   ) {
     const cookieExtractor: JwtFromRequestFunction = (request: Request) => {
       return request?.cookies?.accessToken as string | null;
@@ -44,17 +47,30 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       ]),
       ignoreExpiration: false,
       secretOrKey: process.env.JWT_SECRET!,
+      passReqToCallback: true,
     } as StrategyOptionsWithRequest);
   }
 
-  async validate(payload: JwtPayload): Promise<{
+  async validate(
+    request: Request,
+    payload: JwtPayload,
+  ): Promise<{
     id: number;
     email: string;
     organizationSlug?: string | null;
   }> {
-    const user = await this.userRepository.findOne({
-      where: { id: payload.id },
-    });
+    const cacheKey = `user:${payload.id}`;
+    let user = await this.cacheService.get<User>(cacheKey);
+
+    if (!user) {
+      user = await this.userRepository.findOne({
+        where: { id: payload.id },
+      });
+
+      if (user) {
+        await this.cacheService.set(cacheKey, user, CACHE_TTL.MEDIUM);
+      }
+    }
 
     if (!user) {
       throw new UnauthorizedException('User not found');
@@ -64,10 +80,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User email not verified');
     }
 
+    const headerSlug = request.headers['x-organization-slug'] as
+      | string
+      | undefined;
+
     return {
       id: payload.id,
       email: payload.email,
-      organizationSlug: payload.organizationSlug,
+      organizationSlug: headerSlug || payload.organizationSlug,
     };
   }
 }

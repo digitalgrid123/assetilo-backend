@@ -29,6 +29,8 @@ export interface EnhancedPromptContext {
   knowledgeFallback?: boolean;
   /** Short internal hint for the model (e.g. zero_assets_in_scope) */
   dataGapReason?: string;
+  /** Alert context for agent summary discussions */
+  alertContext?: string;
 }
 
 export class EnhancedPromptBuilder {

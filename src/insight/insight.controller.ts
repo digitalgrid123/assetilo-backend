@@ -20,18 +20,24 @@ import {
   AgentAlert,
   AgentType,
   AlertStatus,
-  AlertScope,
 } from './entities/agent-alert.entity';
 import { AGENT_CACHE_KEYS } from '../shared/constants/cache-keys.constant';
 import { createHash } from 'crypto';
-import { GetAgentAlertsDto, DismissAlertDto } from './dto/agent-alert.dto';
+import {
+  GetAgentAlertsDto,
+  DismissAlertDto,
+  IgnoreAlertDto,
+  RemindMeLaterDto,
+} from './dto/agent-alert.dto';
 import { HealthAgentService } from './agents/health-agent.service';
 import { FinanceAgentService } from './agents/finance-agent.service';
 import { UtilizationAgentService } from './agents/utilization-agent.service';
 import { CacheService } from '../cache/cache.service';
 import { PermissionService } from '../shared/services/permission.service';
 import { ComplianceAgentService } from './agents/compliance-agent.service';
+import { MaintenanceAgentService } from './agents/maintenance-agent.service';
 import { Site } from '../organization/entities/site.entity';
+import { AgentConfigurationService } from './services/agent-configuration.service';
 
 interface JwtRequest extends ExpressRequest {
   user: { id: number };
@@ -52,6 +58,8 @@ export class InsightController {
     private readonly utilizationAgentService: UtilizationAgentService,
     private readonly permissionService: PermissionService,
     private readonly complianceAgentService: ComplianceAgentService,
+    private readonly maintenanceAgentService: MaintenanceAgentService,
+    private readonly agentConfigService: AgentConfigurationService,
   ) {}
 
   @Get('dashboard/global/organizations/:organizationId')
@@ -281,7 +289,6 @@ export class InsightController {
           agentType: dto.agentType,
           severity: dto.severity,
           status: dto.status,
-          scope: dto.scope,
         }),
       )
       .digest('hex');
@@ -316,9 +323,6 @@ export class InsightController {
         );
     }
 
-    if (dto.scope) {
-      query = query.andWhere('alert.scope = :scope', { scope: dto.scope });
-    }
     if (dto.agentType) {
       query = query.andWhere('alert.agentType = :agentType', {
         agentType: dto.agentType,
@@ -332,6 +336,12 @@ export class InsightController {
     if (dto.status) {
       query = query.andWhere('alert.status = :status', { status: dto.status });
     }
+
+    // Filter out alerts that have a future reminder date
+    query = query.andWhere(
+      '(alert.remindAt IS NULL OR alert.remindAt <= :now)',
+      { now: new Date() },
+    );
 
     const [alerts, total] = await query
       .orderBy('alert.createdAt', 'DESC')
@@ -356,6 +366,72 @@ export class InsightController {
 
     await this.cacheService.set(cacheKey, result, 120);
     return result;
+  }
+
+  @Patch('agents/alerts/:alertId/tasks/:taskId')
+  async updateAlertTask(
+    @Request() req: JwtRequest,
+    @Param('alertId', ParseIntPipe) alertId: number,
+    @Param('taskId') taskId: string,
+    @Body('status') status: 'approved' | 'ignored',
+  ) {
+    const alert = await this.alertRepository.findOne({
+      where: { id: alertId },
+      relations: ['site'],
+    });
+
+    if (!alert) throw new BadRequestException('Alert not found');
+
+    if (alert.siteId) {
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
+    } else if (alert.organizationId) {
+      await this.insightService.checkUserOrganizationAccess(
+        req.user.id,
+        alert.organizationId,
+      );
+    }
+
+    if (!alert.metadata) {
+      alert.metadata = {};
+    }
+
+    if (!alert.metadata.tasks) {
+      alert.metadata.tasks = [];
+    }
+
+    const taskIndex = alert.metadata.tasks.findIndex((t) => t.id === taskId);
+
+    if (taskIndex === -1) {
+      // If task doesn't exist and it's the fallback ID "1", create it
+      if (taskId === '1') {
+        alert.metadata.tasks.push({
+          id: '1',
+          title: alert.actionRequired || 'General Review',
+          info: 'Initial action',
+          status: status,
+        });
+      } else {
+        throw new BadRequestException('Task not found in alert metadata');
+      }
+    } else {
+      alert.metadata.tasks[taskIndex].status = status;
+    }
+    // Mark as updated
+    alert.metadata = { ...alert.metadata };
+
+    await this.alertRepository.save(alert);
+
+    // Clear caches
+    if (alert.siteId) {
+      await this.cacheService.delPattern(`agent:alerts:site:${alert.siteId}:*`);
+    }
+    if (alert.organizationId) {
+      await this.cacheService.delPattern(
+        `agent:alerts:org:${alert.organizationId}:*`,
+      );
+    }
+
+    return { message: `Task ${status} successfully`, alert };
   }
 
   @Patch('agents/alerts/:alertId/dismiss')
@@ -435,6 +511,131 @@ export class InsightController {
     return { message: 'Alert acknowledged successfully', alert };
   }
 
+  @Patch('agents/alerts/:alertId/ignore')
+  async ignoreAlert(
+    @Request() req: JwtRequest,
+    @Param('alertId', ParseIntPipe) alertId: number,
+    @Body() dto: IgnoreAlertDto,
+  ) {
+    const alert = await this.alertRepository.findOne({
+      where: { id: alertId },
+      relations: ['site'],
+    });
+
+    if (!alert) throw new BadRequestException('Alert not found');
+
+    if (alert.siteId) {
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
+    } else if (alert.organizationId) {
+      await this.insightService.checkUserOrganizationAccess(
+        req.user.id,
+        alert.organizationId,
+      );
+    }
+
+    alert.status = AlertStatus.DISMISSED;
+    alert.dismissedBy = req.user.id;
+    alert.dismissedAt = new Date();
+    alert.dismissalReason = dto.reason || 'Ignored by user';
+
+    await this.alertRepository.save(alert);
+
+    if (alert.siteId) {
+      await this.cacheService.delPattern(`agent:alerts:site:${alert.siteId}:*`);
+    }
+    if (alert.organizationId) {
+      await this.cacheService.delPattern(
+        `agent:alerts:org:${alert.organizationId}:*`,
+      );
+    }
+
+    return { message: 'Alert ignored successfully', alert };
+  }
+
+  @Patch('agents/alerts/:alertId/remind-later')
+  async remindMeLater(
+    @Request() req: JwtRequest,
+    @Param('alertId', ParseIntPipe) alertId: number,
+    @Body() dto: RemindMeLaterDto,
+  ) {
+    const alert = await this.alertRepository.findOne({
+      where: { id: alertId },
+      relations: ['site'],
+    });
+
+    if (!alert) throw new BadRequestException('Alert not found');
+
+    if (alert.siteId) {
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
+    } else if (alert.organizationId) {
+      await this.insightService.checkUserOrganizationAccess(
+        req.user.id,
+        alert.organizationId,
+      );
+    }
+
+    let remindAt: Date;
+
+    if (dto.remindAt) {
+      remindAt = dto.remindAt;
+    } else if (dto.reminderInMinutes) {
+      remindAt = new Date(Date.now() + dto.reminderInMinutes * 60 * 1000);
+    } else {
+      // Default: remind in 24 hours
+      remindAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    }
+
+    alert.remindAt = remindAt;
+    alert.remindedBy = req.user.id;
+    alert.reminderCount = (alert.reminderCount || 0) + 1;
+
+    await this.alertRepository.save(alert);
+
+    if (alert.siteId) {
+      await this.cacheService.delPattern(`agent:alerts:site:${alert.siteId}:*`);
+    }
+    if (alert.organizationId) {
+      await this.cacheService.delPattern(
+        `agent:alerts:org:${alert.organizationId}:*`,
+      );
+    }
+
+    return {
+      message: `Alert reminder set for ${remindAt.toISOString()}`,
+      alert,
+    };
+  }
+
+  @Get('agents/alerts/:alertId/reminders')
+  async getAlertReminders(
+    @Request() req: JwtRequest,
+    @Param('alertId', ParseIntPipe) alertId: number,
+  ) {
+    const alert = await this.alertRepository.findOne({
+      where: { id: alertId },
+      relations: ['site'],
+    });
+
+    if (!alert) throw new BadRequestException('Alert not found');
+
+    if (alert.siteId) {
+      await this.permissionService.checkUserRole(req.user.id, alert.siteId);
+    } else if (alert.organizationId) {
+      await this.insightService.checkUserOrganizationAccess(
+        req.user.id,
+        alert.organizationId,
+      );
+    }
+
+    return {
+      alertId,
+      remindAt: alert.remindAt,
+      reminderCount: alert.reminderCount,
+      status:
+        alert.remindAt && new Date() < alert.remindAt ? 'pending' : 'ready',
+    };
+  }
+
   @Post('agents/run/:agentType/site/:siteId')
   async runAgentForSite(
     @Request() req: JwtRequest,
@@ -450,6 +651,16 @@ export class InsightController {
       throw new BadRequestException('Site not found');
     }
     await this.permissionService.checkUserRole(req.user.id, siteId);
+
+    const isEnabled = await this.agentConfigService.isSiteAgentEnabled(
+      siteId,
+      agentType as AgentType,
+    );
+    if (!isEnabled) {
+      throw new BadRequestException(
+        `${agentType} agent is not enabled for this site. Please activate it first.`,
+      );
+    }
 
     const alerts = await this.dispatchSiteAgent(agentType, siteId);
     return {
@@ -472,11 +683,20 @@ export class InsightController {
       organizationId,
     );
 
+    const isEnabled = await this.agentConfigService.isOrgAgentEnabled(
+      organizationId,
+      agentType as AgentType,
+    );
+    if (!isEnabled) {
+      throw new BadRequestException(
+        `${agentType} agent is not enabled for this organization. Please activate it first.`,
+      );
+    }
+
     const alerts = await this.dispatchOrgAgent(agentType, organizationId);
 
     return {
       message: `${agentType} agent completed organization analysis`,
-      scope: AlertScope.GLOBAL,
       agentType,
       organizationId,
       alertsGenerated: alerts.length,
@@ -512,6 +732,17 @@ export class InsightController {
     @Param('siteId', ParseIntPipe) siteId: number,
   ) {
     await this.permissionService.checkUserRole(req.user.id, siteId);
+
+    const isEnabled = await this.agentConfigService.isSiteAgentEnabled(
+      siteId,
+      agentType as AgentType,
+    );
+    if (!isEnabled) {
+      throw new BadRequestException(
+        `${agentType} agent is not enabled for this site. Please activate it first.`,
+      );
+    }
+
     const alerts = await this.dispatchSiteAgent(agentType, siteId);
 
     return {
@@ -546,9 +777,11 @@ export class InsightController {
         return this.utilizationAgentService.analyzeSiteUtilization(siteId);
       case 'compliance':
         return this.complianceAgentService.analyzeSiteCompliance(siteId);
+      case 'maintenance':
+        return this.maintenanceAgentService.analyzeSiteMaintenance(siteId);
       default:
         throw new BadRequestException(
-          'Invalid agent type. Use: health, finance, utilization, or compliance',
+          'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
         );
     }
   }
@@ -574,11 +807,161 @@ export class InsightController {
         return this.complianceAgentService.analyzeOrganizationCompliance(
           organizationId,
         );
+      case 'maintenance':
+        return this.maintenanceAgentService.analyzeOrganizationMaintenance(
+          organizationId,
+        );
       default:
         throw new BadRequestException(
-          'Invalid agent type. Use: health, finance, utilization, or compliance',
+          'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
         );
     }
+  }
+
+  @Post('agents/:agentType/site/:siteId/activate')
+  async activateSiteAgent(
+    @Request() req: JwtRequest,
+    @Param('agentType') agentType: string,
+    @Param('siteId', ParseIntPipe) siteId: number,
+  ) {
+    await this.permissionService.checkUserRole(req.user.id, siteId);
+
+    const validAgentTypes = [
+      'health',
+      'finance',
+      'utilization',
+      'compliance',
+      'maintenance',
+    ];
+    if (!validAgentTypes.includes(agentType)) {
+      throw new BadRequestException(
+        'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
+      );
+    }
+
+    const config = await this.agentConfigService.activateSiteAgent(
+      siteId,
+      agentType as AgentType,
+      req.user.id,
+    );
+
+    return {
+      message: `${agentType} agent activated for site ${siteId}`,
+      agentType,
+      siteId,
+      isEnabled: config.isEnabled,
+    };
+  }
+
+  @Post('agents/:agentType/site/:siteId/deactivate')
+  async deactivateSiteAgent(
+    @Request() req: JwtRequest,
+    @Param('agentType') agentType: string,
+    @Param('siteId', ParseIntPipe) siteId: number,
+  ) {
+    await this.permissionService.checkUserRole(req.user.id, siteId);
+
+    const validAgentTypes = [
+      'health',
+      'finance',
+      'utilization',
+      'compliance',
+      'maintenance',
+    ];
+    if (!validAgentTypes.includes(agentType)) {
+      throw new BadRequestException(
+        'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
+      );
+    }
+
+    const config = await this.agentConfigService.deactivateSiteAgent(
+      siteId,
+      agentType as AgentType,
+      req.user.id,
+    );
+
+    return {
+      message: `${agentType} agent deactivated for site ${siteId}`,
+      agentType,
+      siteId,
+      isEnabled: config.isEnabled,
+    };
+  }
+
+  @Post('agents/:agentType/organization/:organizationId/activate')
+  async activateOrgAgent(
+    @Request() req: JwtRequest,
+    @Param('agentType') agentType: string,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+  ) {
+    await this.insightService.checkUserOrganizationAccess(
+      req.user.id,
+      organizationId,
+    );
+
+    const validAgentTypes = [
+      'health',
+      'finance',
+      'utilization',
+      'compliance',
+      'maintenance',
+    ];
+    if (!validAgentTypes.includes(agentType)) {
+      throw new BadRequestException(
+        'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
+      );
+    }
+
+    const config = await this.agentConfigService.activateOrgAgent(
+      organizationId,
+      agentType as AgentType,
+      req.user.id,
+    );
+
+    return {
+      message: `${agentType} agent activated for organization ${organizationId}`,
+      agentType,
+      organizationId,
+      isEnabled: config.isEnabled,
+    };
+  }
+
+  @Post('agents/:agentType/organization/:organizationId/deactivate')
+  async deactivateOrgAgent(
+    @Request() req: JwtRequest,
+    @Param('agentType') agentType: string,
+    @Param('organizationId', ParseIntPipe) organizationId: number,
+  ) {
+    await this.insightService.checkUserOrganizationAccess(
+      req.user.id,
+      organizationId,
+    );
+
+    const validAgentTypes = [
+      'health',
+      'finance',
+      'utilization',
+      'compliance',
+      'maintenance',
+    ];
+    if (!validAgentTypes.includes(agentType)) {
+      throw new BadRequestException(
+        'Invalid agent type. Use: health, finance, utilization, compliance, or maintenance',
+      );
+    }
+
+    const config = await this.agentConfigService.deactivateOrgAgent(
+      organizationId,
+      agentType as AgentType,
+      req.user.id,
+    );
+
+    return {
+      message: `${agentType} agent deactivated for organization ${organizationId}`,
+      agentType,
+      organizationId,
+      isEnabled: config.isEnabled,
+    };
   }
 
   private async buildSiteAgentStatus(siteId: number) {
@@ -587,6 +970,12 @@ export class InsightController {
       financeLastRun,
       utilizationLastRun,
       complianceLastRun,
+      maintenanceLastRun,
+      healthEnabled,
+      financeEnabled,
+      utilizationEnabled,
+      complianceEnabled,
+      maintenanceEnabled,
     ] = await Promise.all([
       this.cacheService.get(
         AGENT_CACHE_KEYS.LAST_RUN(AgentType.HEALTH, siteId),
@@ -600,6 +989,14 @@ export class InsightController {
       this.cacheService.get(
         AGENT_CACHE_KEYS.LAST_RUN(AgentType.COMPLIANCE, siteId),
       ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN(AgentType.MAINTENANCE, siteId),
+      ),
+      this.agentConfigService.isSiteAgentEnabled(siteId, AgentType.HEALTH),
+      this.agentConfigService.isSiteAgentEnabled(siteId, AgentType.FINANCE),
+      this.agentConfigService.isSiteAgentEnabled(siteId, AgentType.UTILIZATION),
+      this.agentConfigService.isSiteAgentEnabled(siteId, AgentType.COMPLIANCE),
+      this.agentConfigService.isSiteAgentEnabled(siteId, AgentType.MAINTENANCE),
     ]);
 
     interface AlertCountRow {
@@ -622,30 +1019,44 @@ export class InsightController {
 
     return {
       siteId,
-      scope: AlertScope.SITE,
       agents: {
         health: {
           lastRun: healthLastRun || null,
           activeAlerts: countMap.get(AgentType.HEALTH) ?? 0,
+          isEnabled: healthEnabled,
+          status: healthEnabled ? 'Active' : 'Inactive',
         },
         finance: {
           lastRun: financeLastRun || null,
           activeAlerts: countMap.get(AgentType.FINANCE) ?? 0,
+          isEnabled: financeEnabled,
+          status: financeEnabled ? 'Active' : 'Inactive',
         },
         utilization: {
           lastRun: utilizationLastRun || null,
           activeAlerts: countMap.get(AgentType.UTILIZATION) ?? 0,
+          isEnabled: utilizationEnabled,
+          status: utilizationEnabled ? 'Active' : 'Inactive',
         },
         compliance: {
           lastRun: complianceLastRun || null,
           activeAlerts: countMap.get(AgentType.COMPLIANCE) ?? 0,
+          isEnabled: complianceEnabled,
+          status: complianceEnabled ? 'Active' : 'Inactive',
+        },
+        maintenance: {
+          lastRun: maintenanceLastRun || null,
+          activeAlerts: countMap.get(AgentType.MAINTENANCE) ?? 0,
+          isEnabled: maintenanceEnabled,
+          status: maintenanceEnabled ? 'Active' : 'Inactive',
         },
       },
       totalActiveAlerts:
         (countMap.get(AgentType.HEALTH) ?? 0) +
         (countMap.get(AgentType.FINANCE) ?? 0) +
         (countMap.get(AgentType.UTILIZATION) ?? 0) +
-        (countMap.get(AgentType.COMPLIANCE) ?? 0),
+        (countMap.get(AgentType.COMPLIANCE) ?? 0) +
+        (countMap.get(AgentType.MAINTENANCE) ?? 0),
     };
   }
 
@@ -655,6 +1066,12 @@ export class InsightController {
       financeLastRun,
       utilizationLastRun,
       complianceLastRun,
+      maintenanceLastRun,
+      healthEnabled,
+      financeEnabled,
+      utilizationEnabled,
+      complianceEnabled,
+      maintenanceEnabled,
     ] = await Promise.all([
       this.cacheService.get(
         AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.HEALTH, organizationId),
@@ -667,6 +1084,29 @@ export class InsightController {
       ),
       this.cacheService.get(
         AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.COMPLIANCE, organizationId),
+      ),
+      this.cacheService.get(
+        AGENT_CACHE_KEYS.LAST_RUN_GLOBAL(AgentType.MAINTENANCE, organizationId),
+      ),
+      this.agentConfigService.isOrgAgentEnabled(
+        organizationId,
+        AgentType.HEALTH,
+      ),
+      this.agentConfigService.isOrgAgentEnabled(
+        organizationId,
+        AgentType.FINANCE,
+      ),
+      this.agentConfigService.isOrgAgentEnabled(
+        organizationId,
+        AgentType.UTILIZATION,
+      ),
+      this.agentConfigService.isOrgAgentEnabled(
+        organizationId,
+        AgentType.COMPLIANCE,
+      ),
+      this.agentConfigService.isOrgAgentEnabled(
+        organizationId,
+        AgentType.MAINTENANCE,
       ),
     ]);
 
@@ -681,7 +1121,6 @@ export class InsightController {
       .addSelect('COUNT(*)', 'count')
       .where('alert.organizationId = :organizationId', { organizationId })
       .andWhere('alert.status = :status', { status: AlertStatus.ACTIVE })
-      .andWhere('alert.scope = :scope', { scope: AlertScope.GLOBAL })
       .groupBy('alert.agentType')
       .getRawMany<AlertCountRow>();
 
@@ -691,30 +1130,44 @@ export class InsightController {
 
     return {
       organizationId,
-      scope: AlertScope.GLOBAL,
       agents: {
         health: {
           lastRun: healthLastRun || null,
           activeAlerts: countMap.get(AgentType.HEALTH) ?? 0,
+          isEnabled: healthEnabled,
+          status: healthEnabled ? 'Active' : 'Inactive',
         },
         finance: {
           lastRun: financeLastRun || null,
           activeAlerts: countMap.get(AgentType.FINANCE) ?? 0,
+          isEnabled: financeEnabled,
+          status: financeEnabled ? 'Active' : 'Inactive',
         },
         utilization: {
           lastRun: utilizationLastRun || null,
           activeAlerts: countMap.get(AgentType.UTILIZATION) ?? 0,
+          isEnabled: utilizationEnabled,
+          status: utilizationEnabled ? 'Active' : 'Inactive',
         },
         compliance: {
           lastRun: complianceLastRun || null,
           activeAlerts: countMap.get(AgentType.COMPLIANCE) ?? 0,
+          isEnabled: complianceEnabled,
+          status: complianceEnabled ? 'Active' : 'Inactive',
+        },
+        maintenance: {
+          lastRun: maintenanceLastRun || null,
+          activeAlerts: countMap.get(AgentType.MAINTENANCE) ?? 0,
+          isEnabled: maintenanceEnabled,
+          status: maintenanceEnabled ? 'Active' : 'Inactive',
         },
       },
       totalActiveAlerts:
         (countMap.get(AgentType.HEALTH) ?? 0) +
         (countMap.get(AgentType.FINANCE) ?? 0) +
         (countMap.get(AgentType.UTILIZATION) ?? 0) +
-        (countMap.get(AgentType.COMPLIANCE) ?? 0),
+        (countMap.get(AgentType.COMPLIANCE) ?? 0) +
+        (countMap.get(AgentType.MAINTENANCE) ?? 0),
     };
   }
 }

@@ -6,13 +6,13 @@ import {
   MaxLength,
   Min,
   Max,
+  IsDate,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
   AgentType,
   AlertSeverity,
   AlertStatus,
-  AlertScope,
 } from '../entities/agent-alert.entity';
 
 export class GetAgentAlertsDto {
@@ -25,10 +25,6 @@ export class GetAgentAlertsDto {
   @IsOptional()
   @Type(() => Number)
   organizationId?: number;
-
-  @IsEnum(AlertScope)
-  @IsOptional()
-  scope?: AlertScope;
 
   @IsEnum(AgentType)
   @IsOptional()
@@ -61,6 +57,26 @@ export class DismissAlertDto {
   @IsOptional()
   @MaxLength(500)
   reason?: string;
+}
+
+export class IgnoreAlertDto {
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class RemindMeLaterDto {
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  remindAt?: Date;
+
+  @IsNumber()
+  @IsOptional()
+  @Min(1)
+  @Type(() => Number)
+  reminderInMinutes?: number; // Alternative: remind in X minutes
 }
 
 export class RunAgentDto {

@@ -17,6 +17,7 @@ export enum AgentType {
   FINANCE = 'finance',
   UTILIZATION = 'utilization',
   COMPLIANCE = 'compliance',
+  MAINTENANCE = 'maintenance',
 }
 
 export enum AlertSeverity {
@@ -46,16 +47,16 @@ export class AgentAlert {
   @Column({ type: 'enum', enum: AgentType })
   agentType: AgentType;
 
-  @Column({ nullable: true })
+  @Column({ type: 'int', nullable: true })
   siteId: number | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'int', nullable: true })
   organizationId: number | null;
 
   @Column({ type: 'enum', enum: AlertScope, default: AlertScope.SITE })
   scope: AlertScope;
 
-  @Column({ nullable: true })
+  @Column({ type: 'int', nullable: true })
   assetId: number | null;
 
   @Column({ type: 'enum', enum: AlertSeverity, default: AlertSeverity.MEDIUM })
@@ -88,9 +89,17 @@ export class AgentAlert {
       siteName: string;
       value: number;
     }>;
+    tasks?: Array<{
+      id: string;
+      title: string;
+      info: string;
+      assignee?: string;
+      status: 'pending' | 'approved' | 'ignored';
+      actionLabel?: string;
+    }>;
   } | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'int', nullable: true })
   dismissedBy: number | null;
 
   @Column({ type: 'datetime', nullable: true })
@@ -98,6 +107,15 @@ export class AgentAlert {
 
   @Column({ type: 'text', nullable: true })
   dismissalReason: string | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  remindAt: Date | null;
+
+  @Column({ type: 'int', nullable: true })
+  remindedBy: number | null;
+
+  @Column({ type: 'int', default: 0 })
+  reminderCount: number;
 
   @CreateDateColumn()
   createdAt: Date;
