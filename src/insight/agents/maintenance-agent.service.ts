@@ -113,7 +113,6 @@ export class MaintenanceAgentService {
     try {
       const site = await this.siteRepository.findOne({
         where: { id: siteId },
-        relations: ['assets'],
       });
 
       if (!site) return [];
@@ -398,9 +397,7 @@ export class MaintenanceAgentService {
     return text.substring(0, 150);
   }
 
-  private generateMaintenanceTasks(
-    data: MaintenanceAnalysisData,
-  ): Array<{
+  private generateMaintenanceTasks(data: MaintenanceAnalysisData): Array<{
     id: string;
     title: string;
     info: string;

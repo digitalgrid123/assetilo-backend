@@ -17,6 +17,7 @@ import { AuthService } from './auth.service';
 import { EmailAuthDto, VerifyCodeDto } from './dto/auth.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { Public } from './decorators/public.decorator';
 import type { Response, Request as ExpressRequest } from 'express';
 import type { RequestWithUser } from './strategies/jwt.strategy';
 
@@ -85,15 +86,17 @@ export class AuthController {
   /**
    * Logout endpoint - clears all authentication cookies
    * Must match getCookieOptions() from AuthService for proper clearing
+   * Made public to allow logout even when token is expired
    */
-  @UseGuards(JwtAuthGuard)
+  @Public()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(
     @Res({ passthrough: true }) res: Response,
-    @Request() req: RequestWithUser,
+    @Request() req: ExpressRequest & { user?: { id: number } },
   ) {
-    return this.authService.logout(res, req.user.id);
+    const userId = req.user?.id;
+    return this.authService.logout(res, userId);
   }
 
   @Post('refresh')
