@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   BadRequestException,
   ConflictException,
+  HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -344,9 +345,57 @@ export class AuthService {
     };
   }
 
-  async googleAuth(googleCode: string, slug?: string, res?: Response) {
+  /**
+   * A redirect URI sent by the frontend is used only if it is the
+   * /auth/google/callback page of an allowed frontend origin.
+   */
+  private resolveGoogleRedirectUri(requested?: string): string | undefined {
+    if (!requested) return undefined;
+    let url: URL;
     try {
-      const { tokens } = await this.googleClient.getToken(googleCode);
+      url = new URL(requested);
+    } catch {
+      return undefined;
+    }
+    const origins = [
+      process.env.FRONTEND_URL,
+      ...(process.env.CORS_ORIGINS || '').split(','),
+      ...(process.env.NODE_ENV === 'production'
+        ? []
+        : ['http://localhost:3000']),
+    ]
+      .map((o) => o?.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    if (
+      url.pathname === '/auth/google/callback' &&
+      origins.includes(url.origin)
+    ) {
+      return `${url.origin}${url.pathname}`;
+    }
+    this.logger.warn(
+      `Google auth: ignoring redirectUri not in allowed origins: ${url.origin}${url.pathname}`,
+    );
+    return undefined;
+  }
+
+  async googleAuth(
+    googleCode: string,
+    slug?: string,
+    res?: Response,
+    requestedRedirectUri?: string,
+  ) {
+    const redirectUri =
+      this.resolveGoogleRedirectUri(requestedRedirectUri) ??
+      process.env.GOOGLE_REDIRECT_URI ??
+      'postmessage';
+    this.logger.log(
+      `Google auth: exchanging code (redirect_uri=${redirectUri}, clientId set=${!!process.env.GOOGLE_CLIENT_ID}, secret set=${!!process.env.GOOGLE_CLIENT_SECRET})`,
+    );
+    try {
+      const { tokens } = await this.googleClient.getToken({
+        code: googleCode,
+        redirect_uri: redirectUri,
+      });
 
       if (!tokens.id_token) {
         throw new UnauthorizedException('ID token not received from Google');
@@ -450,8 +499,19 @@ export class AuthService {
         organizations: allOrganizations,
       };
     } catch (error) {
-      this.logger.error('Google auth error:', error);
-      throw new UnauthorizedException('Invalid Google authorization code');
+      if (error instanceof HttpException) throw error;
+      const data = (
+        error as {
+          response?: { data?: { error?: string; error_description?: string } };
+        }
+      )?.response?.data;
+      const reason = data?.error || 'unknown_error';
+      this.logger.error(
+        `Google auth failed: ${reason} - ${data?.error_description || (error instanceof Error ? error.message : String(error))} (redirect_uri=${redirectUri})`,
+      );
+      throw new UnauthorizedException(
+        `Google sign-in failed (${reason}). Please try again.`,
+      );
     }
   }
 

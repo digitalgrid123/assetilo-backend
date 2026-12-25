@@ -43,8 +43,9 @@ export class AuthController {
     @Body('googleCode') googleCode: string,
     @Res({ passthrough: true }) res: Response,
     @Query('slug') slug?: string,
+    @Body('redirectUri') redirectUri?: string,
   ) {
-    return this.authService.googleAuth(googleCode, slug, res);
+    return this.authService.googleAuth(googleCode, slug, res, redirectUri);
   }
 
   @Post('verify')
