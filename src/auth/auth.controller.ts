@@ -1,6 +1,7 @@
 import {
   Controller,
   Post,
+  Get,
   Body,
   Put,
   UseGuards,
@@ -35,6 +36,14 @@ export class AuthController {
       emailAuthDto.email,
       slug || emailAuthDto.slug,
     );
+  }
+
+  /** Safe diagnostics for Google sign-in (never shows the secret). */
+  @Public()
+  @Get('google/status')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  googleStatus() {
+    return this.authService.checkGoogleCredentials();
   }
 
   @Post('google')
