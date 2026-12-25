@@ -17,8 +17,14 @@ function escapeHtml(value: string): string {
 export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
   private transporter: Transporter | null = null;
+  private readonly brevoApiKey = process.env.BREVO_API_KEY || '';
 
   async onModuleInit(): Promise<void> {
+    if (this.brevoApiKey) {
+      this.logger.log('Email will be sent through the Brevo HTTPS API');
+      return;
+    }
+
     const host = process.env.SMTP_HOST;
     const user = process.env.SMTP_USER;
     const pass = process.env.SMTP_PASSWORD;
@@ -71,6 +77,50 @@ export class EmailService implements OnModuleInit {
     }
   }
 
+  private getFromEmail(): string {
+    return process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || '';
+  }
+
+  /**
+   * Sends one email. Uses the Brevo HTTPS API when BREVO_API_KEY is set
+   * (works on hosts that block SMTP ports), otherwise SMTP via nodemailer.
+   */
+  private async deliver(mail: {
+    to: string;
+    subject: string;
+    html: string;
+  }): Promise<void> {
+    const fromEmail = this.getFromEmail();
+    if (this.brevoApiKey) {
+      if (!fromEmail) {
+        throw new Error('Set SMTP_FROM_EMAIL to a sender verified in Brevo.');
+      }
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': this.brevoApiKey,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: 'Assetilo', email: fromEmail },
+          to: [{ email: mail.to }],
+          subject: mail.subject,
+          htmlContent: mail.html,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) {
+        throw new Error(`Brevo API ${res.status}: ${await res.text()}`);
+      }
+      return;
+    }
+    await this.ensureTransporter().sendMail({
+      from: `"Assetilo" <${fromEmail}>`,
+      ...mail,
+    });
+  }
+
   private ensureTransporter(): Transporter {
     if (!this.transporter) {
       throw new Error(
@@ -85,11 +135,8 @@ export class EmailService implements OnModuleInit {
     email: string,
     code: string,
   ): Promise<{ success: boolean }> {
-    const transport = this.ensureTransporter();
-    const fromEmail = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
     try {
-      await transport.sendMail({
-        from: `"Assetilo" <${fromEmail}>`,
+      await this.deliver({
         to: email,
         subject: 'Your Verification Code',
         html: this.getVerificationEmailTemplate(code),
@@ -112,11 +159,8 @@ export class EmailService implements OnModuleInit {
     invitationToken: string,
     inviterName?: string,
   ): Promise<{ success: boolean }> {
-    const transport = this.ensureTransporter();
-    const fromEmail = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
     try {
-      await transport.sendMail({
-        from: `"Assetilo" <${fromEmail}>`,
+      await this.deliver({
         to: email,
         subject: `Invitation to join ${escapeHtml(site.name)}`,
         html: this.getSiteInvitationTemplate(
@@ -140,10 +184,8 @@ export class EmailService implements OnModuleInit {
     siteName: string,
     userName?: string,
   ): Promise<{ success: boolean }> {
-    const transport = this.ensureTransporter();
     try {
-      await transport.sendMail({
-        from: `"Assetilo" <${process.env.SMTP_USER}>`,
+      await this.deliver({
         to: inviterEmail,
         subject: `Invitation rejected for ${escapeHtml(siteName)}`,
         html: this.getInvitationRejectionTemplate(
