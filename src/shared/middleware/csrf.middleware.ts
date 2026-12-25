@@ -1,6 +1,7 @@
 import { Injectable, NestMiddleware, ForbiddenException } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { randomBytes } from 'crypto';
+import { getCookieDomain } from '../utils/cookie-domain.util';
 
 @Injectable()
 export class CsrfMiddleware implements NestMiddleware {
@@ -16,7 +17,7 @@ export class CsrfMiddleware implements NestMiddleware {
         secure: isProduction,
         sameSite: isProduction ? 'none' : 'lax',
         path: '/',
-        ...(isProduction ? { domain: '.assetilo.com' } : {}),
+        ...(getCookieDomain() ? { domain: getCookieDomain() } : {}),
       });
     }
 

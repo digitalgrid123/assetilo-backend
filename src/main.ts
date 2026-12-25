@@ -45,6 +45,11 @@ async function bootstrap(): Promise<void> {
     'https://www.assetilo.com',
     'https://app.assetilo.com',
     ...(!isProduction ? ['http://localhost:3000'] : []),
+    // Extra origins, comma-separated (e.g. a free *.vercel.app frontend address)
+    ...(process.env.CORS_ORIGINS || '')
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
   ]);
 
   app.enableCors({
@@ -144,6 +149,19 @@ async function bootstrap(): Promise<void> {
       level: 6,
     }),
   );
+
+  // Behind proxies (Render's load balancer, a Vercel /api rewrite, ...) set
+  // TRUST_PROXY to the number of proxy hops so req.ip (used by rate limiting)
+  // is the visitor's real IP instead of the proxy's.
+  const trustProxy = process.env.TRUST_PROXY;
+  if (trustProxy) {
+    const hops = Number(trustProxy);
+    (
+      app.getHttpAdapter().getInstance() as {
+        set: (key: string, value: unknown) => void;
+      }
+    ).set('trust proxy', Number.isNaN(hops) ? trustProxy === 'true' : hops);
+  }
 
   app.use(cookieParser());
   app.use(json({ limit: '10mb', strict: true }));

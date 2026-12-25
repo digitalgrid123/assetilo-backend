@@ -34,6 +34,13 @@ function collectTags(document: OpenAPIObject): void {
 export function setupSwagger(app: INestApplication): void {
   if (!isSwaggerEnabled()) return;
 
+  // Friendly aliases: /swagger, /docs and /api/swagger all lead to the docs.
+  app.use(
+    ['/swagger', '/docs', '/api/swagger'],
+    (_req: unknown, res: { redirect: (status: number, url: string) => void }) =>
+      res.redirect(302, `/${SWAGGER_PATH}`),
+  );
+
   const user = process.env.SWAGGER_USER;
   const password = process.env.SWAGGER_PASSWORD;
   if (user && password) {

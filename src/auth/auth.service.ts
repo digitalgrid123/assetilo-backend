@@ -23,6 +23,7 @@ import {
 import { Organization } from '../organization/entities/organization.entity';
 import { CacheService } from '../cache/cache.service';
 import { CACHE_TTL } from '../shared/constants/app.constant';
+import { getCookieDomain } from '../shared/utils/cookie-domain.util';
 
 interface JwtPayload {
   id: number;
@@ -85,8 +86,9 @@ export class AuthService {
       sameSite: isProduction ? 'none' : 'lax',
       path: '/',
     };
-    if (isProduction) {
-      options.domain = '.assetilo.com';
+    const domain = getCookieDomain();
+    if (domain) {
+      options.domain = domain;
     }
     return options;
   }
