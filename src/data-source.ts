@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { DataSource } from 'typeorm';
+import { buildDbSsl } from './database/db-ssl';
 
 export default new DataSource({
   type: 'mysql',
@@ -8,6 +9,7 @@ export default new DataSource({
   username: process.env.DB_USERNAME || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_DATABASE || 'asset_management',
+  ssl: buildDbSsl(),
   entities: [
     process.env.NODE_ENV === 'production'
       ? 'dist/**/*.entity.js'

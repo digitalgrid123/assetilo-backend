@@ -12,6 +12,7 @@ import { AllExceptionsFilter } from './shared/filters/http-exception.filter';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { WinstonLoggerService } from './shared/logger/winston.logger';
 import type { Logger } from 'winston';
+import { setupSwagger, isSwaggerEnabled, SWAGGER_PATH } from './swagger';
 
 let logger: WinstonLoggerService;
 
@@ -162,6 +163,8 @@ async function bootstrap(): Promise<void> {
 
   app.setGlobalPrefix('api');
 
+  setupSwagger(app);
+
   const port = parseInt(process.env.PORT || '3000', 10);
   const server = (await app.listen(port)) as Server;
 
@@ -171,6 +174,9 @@ async function bootstrap(): Promise<void> {
 
   logger.log(`Application is running on: http://localhost:${port}`);
   logger.log(`📝 Environment: ${process.env.NODE_ENV || 'development'}`);
+  if (isSwaggerEnabled()) {
+    logger.log(`📚 Swagger docs: http://localhost:${port}/${SWAGGER_PATH}`);
+  }
   logger.log(`🔒 Security: Helmet enabled, Compression enabled`);
 
   const gracefulShutdown = async (signal: string): Promise<void> => {

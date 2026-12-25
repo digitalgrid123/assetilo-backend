@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { ScheduleModule } from '@nestjs/schedule';
+import { buildDbSsl } from './database/db-ssl';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { join } from 'path';
@@ -82,7 +83,12 @@ import 'winston-daily-rotate-file';
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_DATABASE || 'asset_management',
       autoLoadEntities: true,
-      synchronize: process.env.NODE_ENV === 'development', // Strictly only in development
+      // DB_SYNCHRONIZE=true lets a brand-new database (e.g. a fresh free-tier
+      // MySQL) create its tables on first start; leave it unset otherwise.
+      synchronize:
+        process.env.NODE_ENV === 'development' ||
+        process.env.DB_SYNCHRONIZE === 'true',
+      ssl: buildDbSsl(),
       migrationsRun: process.env.NODE_ENV === 'production', // Auto-run migrations in production
       logging:
         process.env.NODE_ENV === 'development' ? ['error', 'warn'] : false,

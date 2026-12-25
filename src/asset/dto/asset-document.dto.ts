@@ -1,3 +1,4 @@
+import { ApiSchema } from '@nestjs/swagger';
 import { IsString, IsOptional, IsNumber, IsEnum, IsUrl } from 'class-validator';
 import { DocumentType } from '../entities/asset-document.entity';
 
@@ -25,16 +26,19 @@ export class CreateAssetDocumentDto {
   fileSize?: number;
 }
 
+@ApiSchema({ name: 'AssetUpdateHealthStatusDto' })
 export class UpdateHealthStatusDto {
   @IsNumber()
   healthStatusId: number;
 }
 
+@ApiSchema({ name: 'AssetUpdateComplianceStatusDto' })
 export class UpdateComplianceStatusDto {
   @IsNumber()
   complianceStatusId: number;
 }
 
+@ApiSchema({ name: 'AssetUpdateCriticalityDto' })
 export class UpdateCriticalityDto {
   @IsNumber()
   criticalityId: number;
