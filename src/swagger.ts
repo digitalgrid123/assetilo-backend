@@ -4,6 +4,7 @@ import {
   SwaggerModule,
   type OpenAPIObject,
 } from '@nestjs/swagger';
+import { SWAGGER_CSS, SWAGGER_FAVICON } from './swagger-theme';
 
 export const SWAGGER_PATH = 'api/docs';
 
@@ -99,7 +100,9 @@ export function setupSwagger(app: INestApplication): void {
 
   SwaggerModule.setup(SWAGGER_PATH, app, document, {
     jsonDocumentUrl: `${SWAGGER_PATH}-json`,
-    customSiteTitle: 'Assetilo API docs',
+    customSiteTitle: 'Assetilo API Reference',
+    customCss: SWAGGER_CSS,
+    customfavIcon: SWAGGER_FAVICON,
     swaggerOptions: {
       persistAuthorization: true,
       withCredentials: true,
@@ -107,6 +110,10 @@ export function setupSwagger(app: INestApplication): void {
       filter: true,
       tagsSorter: 'alpha',
       operationsSorter: 'alpha',
+      displayRequestDuration: true,
+      tryItOutEnabled: true,
+      defaultModelsExpandDepth: 0,
+      syntaxHighlight: { theme: 'monokai' },
     },
   });
 }
