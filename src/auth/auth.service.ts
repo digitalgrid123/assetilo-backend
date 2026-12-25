@@ -5,7 +5,6 @@ import {
   BadRequestException,
   ConflictException,
   HttpException,
-  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -57,11 +56,8 @@ const CODE_LENGTH = 10;
 const CODE_EXPIRY_MINUTES = 15;
 
 @Injectable()
-export class AuthService implements OnApplicationBootstrap {
+export class AuthService {
   private googleClient: OAuth2Client;
-  private readonly googleClientId: string;
-  private readonly googleConfigSummary: string;
-  private googleSecretLength = 0;
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
@@ -76,25 +72,11 @@ export class AuthService implements OnApplicationBootstrap {
     private organizationService: OrganizationService,
     private cacheService: CacheService,
   ) {
-    // Trim: a stray space or newline pasted into the dashboard makes Google
-    // answer invalid_client.
-    this.googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-    const googleSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    this.googleSecretLength = googleSecret.length;
     this.googleClient = new OAuth2Client(
-      this.googleClientId,
-      googleSecret,
+      process.env.GOOGLE_CLIENT_ID?.trim(),
+      process.env.GOOGLE_CLIENT_SECRET?.trim(),
       process.env.GOOGLE_REDIRECT_URI?.trim() || 'postmessage',
     );
-    this.googleConfigSummary =
-      `clientId=${this.googleClientId || '(not set)'}, ` +
-      `secret length=${googleSecret.length}` +
-      (googleSecret && !googleSecret.startsWith('GOCSPX-')
-        ? ' (does not start with GOCSPX-)'
-        : '') +
-      (googleSecret.length !== (process.env.GOOGLE_CLIENT_SECRET || '').length
-        ? ' (whitespace was trimmed)'
-        : '');
   }
 
   private getCookieOptions(): CookieOptions {
@@ -363,97 +345,6 @@ export class AuthService implements OnApplicationBootstrap {
     };
   }
 
-  onApplicationBootstrap(): void {
-    // Background check so a bad Google ID/secret shows up in the logs at
-    // startup instead of only when someone tries to sign in.
-    void this.checkGoogleCredentials().then((r) => {
-      const line = `Google OAuth check: ${r.verdict} (${this.googleConfigSummary}, redirect_uri=${r.redirectUri})`;
-      if (r.ok) this.logger.log(line);
-      else this.logger.error(`${line} - ${r.detail}`);
-    });
-  }
-
-  /**
-   * Asks Google to exchange a dummy code. With a valid client ID and secret
-   * Google answers invalid_grant (bad code); invalid_client means the ID or
-   * secret is wrong. Never returns the secret.
-   */
-  async checkGoogleCredentials(): Promise<{
-    ok: boolean;
-    verdict: string;
-    detail: string;
-    clientId: string;
-    secretLength: number;
-    redirectUri: string;
-  }> {
-    const redirectUri =
-      process.env.GOOGLE_REDIRECT_URI?.trim() ||
-      (process.env.FRONTEND_URL
-        ? `${process.env.FRONTEND_URL.replace(/\/+$/, '')}/auth/google/callback`
-        : 'postmessage');
-    const base = {
-      clientId: this.googleClientId || '(not set)',
-      secretLength: this.googleSecretLength,
-      redirectUri,
-    };
-    if (!this.googleClientId || !this.googleSecretLength) {
-      return {
-        ...base,
-        ok: false,
-        verdict: 'NOT CONFIGURED',
-        detail: 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.',
-      };
-    }
-    try {
-      const res = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          code: 'diagnostic-check',
-          client_id: this.googleClientId,
-          client_secret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
-          redirect_uri: redirectUri,
-          grant_type: 'authorization_code',
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        error_description?: string;
-      };
-      const detail = `${data.error ?? res.status}: ${data.error_description ?? ''}`;
-      if (data.error === 'invalid_grant') {
-        return { ...base, ok: true, verdict: 'CREDENTIALS OK', detail };
-      }
-      if (data.error === 'invalid_client') {
-        return {
-          ...base,
-          ok: false,
-          verdict: /secret/i.test(data.error_description ?? '')
-            ? 'CLIENT SECRET IS WRONG'
-            : 'CLIENT ID IS WRONG',
-          detail,
-        };
-      }
-      if (data.error === 'redirect_uri_mismatch') {
-        return {
-          ...base,
-          ok: false,
-          verdict: 'REDIRECT URI NOT REGISTERED IN GOOGLE',
-          detail,
-        };
-      }
-      return { ...base, ok: false, verdict: 'UNEXPECTED ANSWER', detail };
-    } catch (error) {
-      return {
-        ...base,
-        ok: false,
-        verdict: 'COULD NOT REACH GOOGLE',
-        detail: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
   /**
    * A redirect URI sent by the frontend is used only if it is the
    * /auth/google/callback page of an allowed frontend origin.
@@ -497,9 +388,6 @@ export class AuthService implements OnApplicationBootstrap {
       this.resolveGoogleRedirectUri(requestedRedirectUri) ??
       process.env.GOOGLE_REDIRECT_URI ??
       'postmessage';
-    this.logger.log(
-      `Google auth: exchanging code (redirect_uri=${redirectUri}, ${this.googleConfigSummary})`,
-    );
     try {
       const { tokens } = await this.googleClient.getToken({
         code: googleCode,
@@ -512,7 +400,7 @@ export class AuthService implements OnApplicationBootstrap {
 
       const ticket = await this.googleClient.verifyIdToken({
         idToken: tokens.id_token,
-        audience: this.googleClientId,
+        audience: process.env.GOOGLE_CLIENT_ID?.trim(),
       });
 
       const payload = ticket.getPayload();
@@ -616,7 +504,7 @@ export class AuthService implements OnApplicationBootstrap {
       )?.response?.data;
       const reason = data?.error || 'unknown_error';
       this.logger.error(
-        `Google auth failed: ${reason} - ${data?.error_description || (error instanceof Error ? error.message : String(error))} (redirect_uri=${redirectUri}, ${this.googleConfigSummary})`,
+        `Google auth failed: ${reason} - ${data?.error_description || (error instanceof Error ? error.message : String(error))}`,
       );
       throw new UnauthorizedException(
         `Google sign-in failed (${reason}). Please try again.`,
