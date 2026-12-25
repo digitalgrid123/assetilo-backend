@@ -64,6 +64,10 @@ import {
   SessionListResult,
 } from '../insight/types/chat-response.types';
 import { OpenAIService } from '../shared/services/openai.service';
+
+/** Internal error markers for AI being unusable (no key, bad key, no credit). */
+const AI_NOT_CONFIGURED = 'AI_NOT_CONFIGURED';
+const AI_QUOTA_EXCEEDED = 'AI_QUOTA_EXCEEDED';
 import { AmbiguousAssetError } from './errors/ambiguous-asset.error';
 
 const CHAT_DEFAULTS = {
@@ -2147,6 +2151,9 @@ Action Required: ${alert.actionRequired || 'N/A'}${tasksInfo}
     userMessage: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
   ): Promise<{ content: string; tokensUsed?: number }> {
+    if (!this.openaiService.isEnabled()) {
+      throw new Error(AI_NOT_CONFIGURED);
+    }
     if (
       this.circuitBreakerOpenUntil > 0 &&
       Date.now() < this.circuitBreakerOpenUntil
@@ -2222,6 +2229,17 @@ Action Required: ${alert.actionRequired || 'N/A'}${tasksInfo}
         throw new Error('Failed to get AI response. Please try again.', {
           cause: error,
         });
+      }
+      if (error.status === 401 || error.status === 403) {
+        this.logger.error(`OpenAI rejected the API key: ${error.message}`);
+        throw new Error(AI_NOT_CONFIGURED, { cause: error });
+      }
+      if (
+        error.status === 429 &&
+        (error.code === 'insufficient_quota' || error.message.includes('quota'))
+      ) {
+        this.logger.error(`OpenAI quota exhausted: ${error.message}`);
+        throw new Error(AI_QUOTA_EXCEEDED, { cause: error });
       }
       if (error.status === 429) {
         throw new Error('AI service is busy. Please try again shortly.', {
@@ -2702,6 +2720,8 @@ Action Required: ${alert.actionRequired || 'N/A'}${tasksInfo}
 
   private getErrorMessage(error: unknown): string {
     const message = error instanceof Error ? error.message : '';
+    if (message === AI_NOT_CONFIGURED || message === AI_QUOTA_EXCEEDED)
+      return 'The AI assistant is not available right now. Your message was saved, and the rest of Assetilo works as usual. Please try again later or contact your administrator.';
     if (message.includes('Rate limit') || message.includes('busy'))
       return 'Too many requests. Please wait a moment before trying again.';
     if (message.includes('timeout'))
