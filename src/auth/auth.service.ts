@@ -58,6 +58,8 @@ const CODE_EXPIRY_MINUTES = 15;
 @Injectable()
 export class AuthService {
   private googleClient: OAuth2Client;
+  private readonly googleClientId: string;
+  private readonly googleConfigSummary: string;
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
@@ -72,11 +74,24 @@ export class AuthService {
     private organizationService: OrganizationService,
     private cacheService: CacheService,
   ) {
+    // Trim: a stray space or newline pasted into the dashboard makes Google
+    // answer invalid_client.
+    this.googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+    const googleSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
     this.googleClient = new OAuth2Client(
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_SECRET,
-      process.env.GOOGLE_REDIRECT_URI || 'postmessage',
+      this.googleClientId,
+      googleSecret,
+      process.env.GOOGLE_REDIRECT_URI?.trim() || 'postmessage',
     );
+    this.googleConfigSummary =
+      `clientId=${this.googleClientId || '(not set)'}, ` +
+      `secret length=${googleSecret.length}` +
+      (googleSecret && !googleSecret.startsWith('GOCSPX-')
+        ? ' (does not start with GOCSPX-)'
+        : '') +
+      (googleSecret.length !== (process.env.GOOGLE_CLIENT_SECRET || '').length
+        ? ' (whitespace was trimmed)'
+        : '');
   }
 
   private getCookieOptions(): CookieOptions {
@@ -389,7 +404,7 @@ export class AuthService {
       process.env.GOOGLE_REDIRECT_URI ??
       'postmessage';
     this.logger.log(
-      `Google auth: exchanging code (redirect_uri=${redirectUri}, clientId set=${!!process.env.GOOGLE_CLIENT_ID}, secret set=${!!process.env.GOOGLE_CLIENT_SECRET})`,
+      `Google auth: exchanging code (redirect_uri=${redirectUri}, ${this.googleConfigSummary})`,
     );
     try {
       const { tokens } = await this.googleClient.getToken({
@@ -403,7 +418,7 @@ export class AuthService {
 
       const ticket = await this.googleClient.verifyIdToken({
         idToken: tokens.id_token,
-        audience: process.env.GOOGLE_CLIENT_ID,
+        audience: this.googleClientId,
       });
 
       const payload = ticket.getPayload();
@@ -507,7 +522,7 @@ export class AuthService {
       )?.response?.data;
       const reason = data?.error || 'unknown_error';
       this.logger.error(
-        `Google auth failed: ${reason} - ${data?.error_description || (error instanceof Error ? error.message : String(error))} (redirect_uri=${redirectUri})`,
+        `Google auth failed: ${reason} - ${data?.error_description || (error instanceof Error ? error.message : String(error))} (redirect_uri=${redirectUri}, ${this.googleConfigSummary})`,
       );
       throw new UnauthorizedException(
         `Google sign-in failed (${reason}). Please try again.`,
