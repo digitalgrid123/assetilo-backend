@@ -12,6 +12,18 @@ export class LocationSyncService implements OnModuleInit {
   constructor(private locationRepository: LocationRepository) {}
 
   async onModuleInit() {
+    // In production the first sync of an empty database inserts ~130k rows and
+    // can take many minutes on small instances. Run it in the background so the
+    // server starts listening (and passes health checks) right away.
+    if (process.env.NODE_ENV === 'production') {
+      void this.performInitialSync().catch((error: Error) => {
+        this.logger.error(
+          `Failed to perform initial location sync: ${error.message}`,
+        );
+      });
+      return;
+    }
+
     try {
       await this.performInitialSync();
     } catch (error) {
